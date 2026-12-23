@@ -89,7 +89,7 @@ These are the connections when every jumper cap is fitted. In code, use GPIO num
 | Speaker data | GP12 | Servo | GP16 |
 | Serial TX | GP0 | Serial RX | GP1 |
 
-**Pot 3, the microphone, and the light sensor share GP28.** Jumper JP1 picks which one is connected, so only one of them works at a time.
+**Pot 3, the microphone, and the light sensor share GP28.** Jumper JP1 picks which one is connected, so only one of them works at a time. Its positions are printed as **P3** (pot 3), **MIC** (microphone), and **LT** (light sensor).
 
 The motion sensor (0x6A), battery gauge (0x36), and OLED (0x3C) share the I2C pins.
 

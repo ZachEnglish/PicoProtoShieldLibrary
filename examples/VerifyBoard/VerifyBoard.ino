@@ -137,12 +137,12 @@ void loop() {
       g_pps.oledPrint(F("POT1(V): ")); g_pps.oledPrintln(g_pps.pot1Read(), 3);
       g_pps.oledPrint(F("POT2(V): ")); g_pps.oledPrintln(g_pps.pot2Read(), 3);
       g_pps.oledPrint(F("POT3(V): ")); g_pps.oledPrintln(g_pps.pot3Read(), 3);
-      g_pps.oledPrintln(F("Set JP1 to POT 3."));
+      g_pps.oledPrintln(F("Set JP1 to P3 (pot 3)."));
       g_pps.oledDisplay();
       break;
 
     case TEST_LIGHT_SENSE:
-      setUpTest(F("Light sensor"), F("LEDs serve as light level indicator. Set JP1 to LIGHT."), true, DISPLAY_SHIFT_LEDS);
+      setUpTest(F("Light sensor"), F("LEDs serve as light level indicator. Set JP1 to LT (light)."), true, DISPLAY_SHIFT_LEDS);
       lightLevel =  g_pps.lightMeterRead();
       whichBit = min(lightLevel * 8.0f / BOARD_VOLTAGE, 7.0f);
       g_pps.shiftLedWrite(1 << whichBit);
