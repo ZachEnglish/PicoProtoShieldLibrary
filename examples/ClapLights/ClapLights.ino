@@ -10,8 +10,8 @@
       None
 
     Special Notes:
-      The microphone only works when jumper JP1 is set to MIC. It shares a pin
-      with pot 3 and the light sensor.
+      The microphone only works when jumper JP3 is set to MIC. It shares a pin
+      with pot 2.
       If it misses claps or hears ones that aren't there, adjust the MIC_CLAP values
       in PicoProtoShield.h.
 */

@@ -13,8 +13,8 @@
 
     Special Notes:
       Don't worry about trying to understand all of this one! It is big.
-      Pot 3, the microphone, and the light sensor share a pin. The screen says when
-      to move jumper JP1.
+      Some parts share a pin: pot 3 with the light sensor (jumper JP1), and pot 2
+      with the microphone (jumper JP3). The screen says how to set the jumpers.
       The servo test only moves something if a servo is plugged in.
 */
 
@@ -137,12 +137,12 @@ void loop() {
       g_pps.oledPrint(F("POT1(V): ")); g_pps.oledPrintln(g_pps.pot1Read(), 3);
       g_pps.oledPrint(F("POT2(V): ")); g_pps.oledPrintln(g_pps.pot2Read(), 3);
       g_pps.oledPrint(F("POT3(V): ")); g_pps.oledPrintln(g_pps.pot3Read(), 3);
-      g_pps.oledPrintln(F("Set JP1 to P3 (pot 3)."));
+      g_pps.oledPrintln(F("Set JP3 to POT2 and JP1 to POT3."));
       g_pps.oledDisplay();
       break;
 
     case TEST_LIGHT_SENSE:
-      setUpTest(F("Light sensor"), F("LEDs serve as light level indicator. Set JP1 to LT (light)."), true, DISPLAY_SHIFT_LEDS);
+      setUpTest(F("Light sensor"), F("LEDs serve as light level indicator. Set JP1 to LIGHT."), true, DISPLAY_SHIFT_LEDS);
       lightLevel =  g_pps.lightMeterRead();
       whichBit = min(lightLevel * 8.0f / BOARD_VOLTAGE, 7.0f);
       g_pps.shiftLedWrite(1 << whichBit);
@@ -178,7 +178,7 @@ void loop() {
 
     case TEST_MIC:
       if (isFirstTime) {
-        setUpTest(F("Microphone"), F("Set JP1 to MIC. Clap to count on the 7 segment, louder lights more LEDs."), true, DISPLAY_SHIFT_LEDS | DISPLAY_SHIFT_7SEG);
+        setUpTest(F("Microphone"), F("Set JP3 to MIC. Clap to count on the 7 segment, louder lights more LEDs."), true, DISPLAY_SHIFT_LEDS | DISPLAY_SHIFT_7SEG);
         g_claps = 0;
       }
       g_pps.micUpdate();

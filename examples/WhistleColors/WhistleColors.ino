@@ -12,8 +12,8 @@
       None
 
     Special Notes:
-      The microphone only works when jumper JP1 is set to MIC. It shares a pin
-      with pot 3 and the light sensor.
+      The microphone only works when jumper JP3 is set to MIC. It shares a pin
+      with pot 2.
       The OLED is only updated a few times a second, because the board can't listen
       while it is drawing.
 */

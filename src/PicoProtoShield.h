@@ -94,8 +94,8 @@ enum INDEX_PINS {
 #define PIN_DEFAULT_TEMPERATURE     20
 #define PIN_DEFAULT_RGB_LED         22
 #define PIN_DEFAULT_POT1            26
-#define PIN_DEFAULT_POT2            27
-#define PIN_DEFAULT_POT3            28 //Shared by pot 3, the microphone, and the light sensor. Jumper JP1 picks which one is connected.
+#define PIN_DEFAULT_POT2            27 //Shared by pot 2 and the microphone. Jumper JP3 picks which one is connected.
+#define PIN_DEFAULT_POT3            28 //Shared by pot 3 and the light sensor. Jumper JP1 picks which one is connected.
 #define PIN_DEFAULT_PHOTO           28 //Same pin as pot 3, see above.
 #define PIN_DEFAULT_IR_RX           14
 #define PIN_DEFAULT_IR_TX           15
@@ -105,7 +105,7 @@ enum INDEX_PINS {
 #define PIN_DEFAULT_I2S_LRCLK       11
 #define PIN_DEFAULT_I2S_DATA        12
 #define PIN_DEFAULT_MPU_INT         21 //Gyro/accelerometer interrupt. Not used by this library yet.
-#define PIN_DEFAULT_MIC             28 //Same pin as pot 3, see above.
+#define PIN_DEFAULT_MIC             27 //Same pin as pot 2, see above.
 #define PIN_DEFAULT_SERVO           16
 #define PIN_DEFAULT_SERIAL_TX       0 //The serial socket is just the Pico's normal Serial1, so use that. See the SerialMessages example.
 #define PIN_DEFAULT_SERIAL_RX       1
@@ -253,7 +253,8 @@ class PicoProtoShield {
     uint32_t rgbGetColorFromRGB(uint8_t r, uint8_t g, uint8_t b) {return Adafruit_NeoPixel::Color(r,g,b);}
 
     //The analog inputs read from 0 to BOARD_VOLTAGE.
-    //Pot 3, the microphone, and the light sensor share one pin, so jumper JP1 decides which one these really read.
+    //Pot 3 and the light sensor share one pin, so jumper JP1 decides which one these really read.
+    //Pot 2 shares its pin with the microphone, so it only works when jumper JP3 is set to POT2.
     float pot1Read() {return analogRead(getPin(INDEX_PIN_POT1)) * ANALOG_TO_VOLTAGE;}
     float pot2Read() {return analogRead(getPin(INDEX_PIN_POT2)) * ANALOG_TO_VOLTAGE;}
     float pot3Read() {return analogRead(getPin(INDEX_PIN_POT3)) * ANALOG_TO_VOLTAGE;}
@@ -315,7 +316,7 @@ class PicoProtoShield {
     float mpuGetAngleY(){ return m_mpuAngle[1]; }
     float mpuGetAngleZ(){ return m_mpuAngle[2]; }     //gyro only, so it slowly drifts
 
-    //The microphone. Set jumper JP1 to MIC first.
+    //The microphone. Set jumper JP3 to MIC first.
     //micUpdate() listens for about 1/40 of a second. Call it often (every loop), then ask about what it heard.
     //Sounds made while your sketch is busy with something else are missed.
     void micUpdate();

@@ -82,14 +82,19 @@ These are the connections when every jumper cap is fitted. In code, use GPIO num
 | Encoder A | GP2 | Motion sensor interrupt | GP21 |
 | Encoder B | GP3 | RGB LEDs | GP22 |
 | Encoder button | GP13 | Pot 1 | GP26 |
-| I2C SDA | GP4 | Pot 2 | GP27 |
-| I2C SCL | GP5 | Pot 3, microphone, or light sensor | GP28 |
+| I2C SDA | GP4 | Pot 2 or microphone | GP27 |
+| I2C SCL | GP5 | Pot 3 or light sensor | GP28 |
 | Speaker clock (BCLK) | GP10 | Infrared receiver | GP14 |
 | Speaker word clock (LRCLK) | GP11 | Infrared LED | GP15 |
 | Speaker data | GP12 | Servo | GP16 |
 | Serial TX | GP0 | Serial RX | GP1 |
 
-**Pot 3, the microphone, and the light sensor share GP28.** Jumper JP1 picks which one is connected, so only one of them works at a time. Its positions are printed as **P3** (pot 3), **MIC** (microphone), and **LT** (light sensor).
+Two pins are shared, and a jumper picks which part is connected:
+
+| Jumper | Pin | Choices |
+| --- | --- | --- |
+| JP1 | GP28 | **POT3** (pot 3) or **LIGHT** (light sensor) |
+| JP3 | GP27 | **POT2** (pot 2) or **MIC** (microphone) |
 
 The motion sensor (0x6A), battery gauge (0x36), and OLED (0x3C) share the I2C pins.
 
@@ -97,7 +102,7 @@ If you rewire the board, pass your own pinout to `begin()`. The DrawCircle examp
 
 ## Listening for sounds
 
-Set jumper JP1 to **MIC**. Call `micUpdate()` in every loop, then ask what it heard:
+Set jumper JP3 to **MIC**. Call `micUpdate()` in every loop, then ask what it heard:
 
 | Function | What it tells you |
 | --- | --- |
