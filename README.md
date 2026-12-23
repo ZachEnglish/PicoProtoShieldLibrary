@@ -1,0 +1,106 @@
+# PicoProtoShield library
+
+An Arduino library for the [PicoProtoShield](https://github.com/ZachEnglish/PicoProtoShield), a learning board for young students of computer science and electronics. It wraps every part on the board in one simple object, so students can start doing fun things right away.
+
+It is the Raspberry Pi Pico 2 version of the [NanoProtoShield library](https://github.com/ZachEnglish/NanoProtoShield), with the same function names and the same examples.
+
+> **Status:** The board has not been built yet. Every example compiles for the Pico 2, but nothing here has run on real hardware.
+
+```cpp
+#include "PicoProtoShield.h"
+
+PicoProtoShield g_pps;
+
+void setup() {
+  g_pps.begin();
+}
+
+void loop() {
+  g_pps.shift7segPrint(g_pps.rotaryRead()); // show the knob's position on the two digits
+}
+```
+
+## Install
+
+1. **Add the Pico to the Arduino IDE.** In **File > Preferences**, add this to **Additional boards manager URLs**:
+
+   ```text
+   https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+   ```
+
+   Then open **Tools > Board > Boards Manager** and install **Raspberry Pi Pico/RP2040/RP2350** by Earle F. Philhower, III.
+2. **Pick the board.** Choose **Tools > Board > Raspberry Pi Pico 2**.
+3. **Install the libraries this one uses** from **Tools > Manage Libraries**. Say yes if it offers to install more that they need.
+   - Adafruit SSD1306
+   - Adafruit GFX Library
+   - Adafruit NeoPixel
+   - Adafruit LSM6DS
+   - OneWire
+   - DallasTemperature
+   - LiquidCrystal I2C (only for the CountTwistsWith1602LCD example)
+4. **Install this library.** Download this repository as a ZIP, then use **Sketch > Include Library > Add .ZIP Library**.
+5. **Try it.** Open **File > Examples > PicoProtoShield > VerifyBoard**. The up button steps through a test of each part.
+
+If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button while plugging it in.
+
+## Examples
+
+| Example | What it shows |
+| --- | --- |
+| AnalogToRGB | Three knobs mix the color of the RGB LEDs |
+| AnimateBitmap | Smiley faces fall down the OLED |
+| CountTwists | Count knob turns on the two digits |
+| CountTwistsMomentumOLED | Faster twists count for more |
+| CountTwistsWith1602LCD | Use an add-on LCD |
+| DrawBitmap | Draw pictures on the OLED |
+| DrawCircle | Size a circle with the knob, and use a custom pinout |
+| GyroAccRGB | Tilt the board to change colors |
+| LightSensingLights | A light meter on the red LEDs |
+| MemoryRGB | Color memory game with saved settings |
+| RotaryLight | Move a light with the knob |
+| ShowButtonPress | Read a button directly |
+| ShowButtonPressInterrupt | Count button presses with interrupts |
+| SpeedGame | Reaction time game |
+| TemperatureToRGB | Warm the sensor to go from blue to red |
+| Thermostat | Control a heater relay |
+| VerifyBoard | Test the whole board |
+
+## Pins
+
+These are the connections when every jumper cap is fitted. In code, use GPIO numbers: `6` means GP6.
+
+| Part | Pin | Part | Pin |
+| --- | --- | --- | --- |
+| Up button | GP6 | Shift register latch | GP17 |
+| Down button | GP7 | Shift register clock | GP18 |
+| Left button | GP8 | Shift register data | GP19 |
+| Right button | GP9 | Temperature sensor | GP20 |
+| Encoder A | GP2 | Motion sensor interrupt | GP21 |
+| Encoder B | GP3 | RGB LEDs | GP22 |
+| Encoder button | GP13 | Pot 1 | GP26 |
+| I2C SDA | GP4 | Pot 2 | GP27 |
+| I2C SCL | GP5 | Pot 3 or light sensor | GP28 |
+| Speaker clock (BCLK) | GP10 | Infrared receiver | GP14 |
+| Speaker word clock (LRCLK) | GP11 | Infrared LED | GP15 |
+| Speaker data | GP12 | Spare | GP0, GP1, GP16 |
+
+**Pot 3 and the light sensor share GP28.** Jumper JP1 picks which one is connected, so `pot3Read()` and `lightMeterRead()` return the same number.
+
+If you rewire the board, pass your own pinout to `begin()`. The DrawCircle example shows how.
+
+## Moving a sketch from the NanoProtoShield
+
+1. Change `NanoProtoShield` to `PicoProtoShield`, both in the `#include` and where the object is made.
+2. Knobs and the light sensor now read 0 to 3.3 V instead of 0 to 5 V. Use `BOARD_VOLTAGE` in place of `5.0`.
+3. Change any pin numbers you typed yourself. **Never connect a 5 V signal to a Pico pin.**
+4. A custom pinout is now an array of `byte` instead of `INDEX_PINS`.
+5. `EEPROM` needs `EEPROM.begin(size)` in `setup()`, and `EEPROM.commit()` to really save. Do not call `commit()` from a button interrupt.
+
+## Not done yet
+
+- Sound: the speaker's pins are defined, but there are no functions for it.
+- Infrared: the pins are defined, but there are no functions for sending or receiving.
+
+## License
+
+[MIT](LICENSE). One example is adapted from Adafruit's code under the BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,21 @@
+# Arduino build output
+build/
+*.bin
+*.elf
+*.hex
+*.map
+*.uf2
+
+# Marks the library as editable in the Arduino IDE
+.development
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Operating systems
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,594 @@
+#include "Arduino.h"
+#include "PicoProtoShield.h"
+
+//Mapping for 7 segment display. dp->decimal point
+// AAAAAAA
+// F     B
+// F     B
+//  GGGGG
+// E     C
+// E     C
+// DDDDDDD dp
+//
+// bit                8 7654321
+// byte packed -> 0b(dp)GFEDCBA
+const byte g_map_7seg[] = {
+  0b00111111, //0
+  0b00000110, //1
+  0b01011011, //2
+  0b01001111, //3
+  0b01100110, //4
+  0b01101101, //5
+  0b01111101, //6
+  0b00000111, //7
+  0b01111111, //8
+  0b01101111, //9
+  0b01110111, //A
+  0b01111100, //b
+  0b00111001, //C
+  0b01011110, //d
+  0b01111001, //E
+  0b01110001  //F
+};
+//7segment decimal point
+//Can be bitwise 'or'ed (single '|') together with the other segments in the g_map_7seg to add the decimal point
+#define DEC_7SEG 0b10000000
+
+static volatile int s_rotaryEncoderValue = 0;
+static byte s_rotaryEncoderPinA;
+static byte s_rotaryEncoderPinB;
+static volatile bool s_rotaryEncoderHasMomentum = false;
+static void rotaryEncoderIsr();
+
+PicoProtoShield::PicoProtoShield(FEATURES features) {
+  m_features = features;
+
+  m_oled       = NULL;
+  m_oneWire    = NULL;
+  m_tempSensor = NULL;
+  m_mpu        = NULL;
+  m_rgb        = NULL;
+
+  //Initialize the class's memory of what data the shift registers have
+  m_shift7segLeft  = 0xFF;
+  m_shift7segRight = 0xFF;
+  m_shiftLed       = 0x00;
+  m_interrupt      = 0;
+  m_temperatureC   = 0;
+
+  m_mpuTemp       = 0;
+  m_mpuAccAngleX  = 0;
+  m_mpuAccAngleY  = 0;
+  m_mpuLastUpdate = 0;
+  m_mpuHasAngle   = false;
+  for(int i = 0; i < 3; i++) {
+    m_mpuAcc[i]        = 0;
+    m_mpuGyro[i]       = 0;
+    m_mpuGyroOffset[i] = 0;
+    m_mpuAngle[i]      = 0;
+  }
+
+  initializePinIndexToDefault(m_pinout);
+}
+
+PicoProtoShield::~PicoProtoShield() {
+  delete(m_oled);
+  delete(m_tempSensor);
+  delete(m_oneWire);
+  delete(m_mpu);
+  delete(m_rgb);
+}
+
+void PicoProtoShield::begin(const byte pinout[]){
+  if(pinout) {
+    for(int i = 0; i < INDEX_PIN_COUNT; i++) {
+      m_pinout[i] = pinout[i];
+    }
+  }
+
+  //The OLED and the gyro/accelerometer share the I2C bus
+  Wire.setSDA(getPin(INDEX_PIN_I2C_SDA));
+  Wire.setSCL(getPin(INDEX_PIN_I2C_SCL));
+
+  if( m_features & FEATURE_MPU ) {
+    m_mpu = new Adafruit_LSM6DS3TRC();
+    if(m_mpu->begin_I2C(MPU_ADDRESS, &Wire)) {
+      m_mpu->setAccelRange(LSM6DS_ACCEL_RANGE_2_G);
+      m_mpu->setGyroRange(LSM6DS_GYRO_RANGE_500_DPS);
+      m_mpu->setAccelDataRate(LSM6DS_RATE_416_HZ);
+      m_mpu->setGyroDataRate(LSM6DS_RATE_416_HZ);
+    } else {
+      //The sensor did not answer. Carry on without it, all of its readings will be 0.
+      delete(m_mpu);
+      m_mpu = NULL;
+    }
+  }
+  if( m_features & FEATURE_RGB ) {
+    //The RGB LEDs have a fourth, white light in them, so each one takes 4 bytes: green, red, blue, white
+    m_rgb = new Adafruit_NeoPixel(RGB_LED_COUNT, getPin(INDEX_PIN_RGB_LED), NEO_GRBW + NEO_KHZ800);
+  }
+
+  //Set up shift register pins
+  if(m_features & FEATURE_SHIFTS){
+    pinMode(getPin(INDEX_PIN_SHIFT_LATCH), OUTPUT);
+    pinMode(getPin(INDEX_PIN_SHIFT_CLOCK), OUTPUT);
+    pinMode(getPin(INDEX_PIN_SHIFT_DATA), OUTPUT);
+  }
+
+  //Set up the buttons as imputs
+  if(m_features & FEATURE_BUTTON_LEFT){
+    pinMode(getPin(INDEX_PIN_LEFT_BUTTON), INPUT);
+  }
+  if(m_features & FEATURE_BUTTON_RIGHT){
+    pinMode(getPin(INDEX_PIN_RIGHT_BUTTON), INPUT);
+  }
+  if(m_features & FEATURE_BUTTON_UP){
+    pinMode(getPin(INDEX_PIN_UP_BUTTON), INPUT);
+  }
+  if(m_features & FEATURE_BUTTON_DOWN){
+    pinMode(getPin(INDEX_PIN_DOWN_BUTTON), INPUT);
+  }
+  if(m_features & FEATURE_ROT_ENC_BUTTON){
+    pinMode(getPin(INDEX_PIN_ROT_ENC_BUTTON), INPUT);
+  }
+  if(m_features & FEATURE_ROTARY_TWIST){
+    pinMode(getPin(INDEX_PIN_ROT_ENC_A), INPUT);
+    pinMode(getPin(INDEX_PIN_ROT_ENC_B), INPUT);
+
+    s_rotaryEncoderPinA = getPin(INDEX_PIN_ROT_ENC_A);
+    s_rotaryEncoderPinB = getPin(INDEX_PIN_ROT_ENC_B);
+    attachInterrupt(digitalPinToInterrupt(s_rotaryEncoderPinA), rotaryEncoderIsr, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(s_rotaryEncoderPinB), rotaryEncoderIsr, CHANGE);
+  }
+
+  //Set up the RGB strip
+  if(m_rgb){
+    m_rgb->begin();           // INITIALIZE NeoPixel strip object (REQUIRED)
+    m_rgb->show();            // Turn OFF all pixels ASAP
+    m_rgb->setBrightness(50); // Set BRIGHTNESS to about 1/5 (max = 255)
+  }
+
+  // Set up the OLED display
+  if( m_features & FEATURE_OLED ){
+    m_oled = new Adafruit_SSD1306(OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, &Wire, OLED_RESET);
+    if (!m_oled->begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS)) {
+      delete(m_oled);
+      m_oled = NULL;
+    }
+
+    if(m_oled){
+      m_oled->setTextSize(1);
+      m_oled->setTextColor(SSD1306_WHITE);
+    }
+  }
+
+  clearAllDisplays();
+}
+
+
+void PicoProtoShield::rgbColorWipe(uint8_t r, uint8_t g, uint8_t b, int wait) {
+  if(m_rgb){
+    byte startingInterrupt = m_interrupt;
+    for(int i = 0; i < RGB_LED_COUNT; i++) {
+      rgbSetPixelColor(i, r, g, b);
+      rgbShow();
+      if(m_interrupt != startingInterrupt)
+        return;
+      delay(wait);
+    }
+  }
+}
+
+#define RAINBOW_LOOPS 5        //times around the color wheel
+#define RAINBOW_STEP 256       //how far around the wheel to move each frame
+#define COLOR_WHEEL_SIZE 65536 //hues go from 0 to 65535, starting and ending at red
+
+void PicoProtoShield::rgbRainbow(int wait) {
+  if(m_rgb){
+    byte startingInterrupt = m_interrupt;
+    for(long offset = 0; offset < (long)RAINBOW_LOOPS * COLOR_WHEEL_SIZE; offset += RAINBOW_STEP) {
+      //Spread the LEDs evenly around the color wheel, then turn the whole wheel a little every frame
+      for(int i = 0; i < RGB_LED_COUNT; i++) {
+        uint16_t hue = (offset + (long)i * COLOR_WHEEL_SIZE / RGB_LED_COUNT) % COLOR_WHEEL_SIZE;
+        //gamma32 adjusts the brightness to look right to human eyes
+        rgbSetPixelColor(i, Adafruit_NeoPixel::gamma32(rgbGetColorFromHsv(hue)));
+      }
+      rgbShow();
+      if(m_interrupt != startingInterrupt)
+        return;
+      delay(wait);
+    }
+  }
+}
+
+void PicoProtoShield::rgbClear() {
+  if(m_rgb){
+    m_rgb->clear();
+    m_rgb->show();
+  }
+}
+
+void PicoProtoShield::rgbSetPixelsColor(uint8_t r, uint8_t g, uint8_t b){
+  if(m_rgb){
+    for(int i = 0; i < RGB_LED_COUNT; i++)
+      rgbSetPixelColor(i,r,g,b);
+  }
+}
+
+void PicoProtoShield::rgbSetPixelsColor(uint32_t color){
+  if(m_rgb){
+    for(int i = 0; i < RGB_LED_COUNT; i++)
+      rgbSetPixelColor(i,color);
+  }
+}
+
+
+void PicoProtoShield::oledDisplay(int clear_after) {
+  if(m_oled){
+    m_oled->display();
+
+    if(clear_after > 0)
+    {
+      delay(clear_after);
+      m_oled->clearDisplay();
+    }
+  }//if(m_oled)
+}
+
+void PicoProtoShield::oledClear() {
+  if(m_oled){
+    m_oled->clearDisplay();
+    m_oled->setCursor(0, 0);
+  }
+}
+
+
+//The LEDs and both digits are one long chain of shift registers, so all three bytes get sent every time.
+void PicoProtoShield::shiftWriteAll(){
+  digitalWrite(getPin(INDEX_PIN_SHIFT_LATCH), LOW);
+  shiftOut(getPin(INDEX_PIN_SHIFT_DATA), getPin(INDEX_PIN_SHIFT_CLOCK), MSBFIRST, m_shift7segRight); //this gets shifted to the second display, send it first
+  shiftOut(getPin(INDEX_PIN_SHIFT_DATA), getPin(INDEX_PIN_SHIFT_CLOCK), MSBFIRST, m_shift7segLeft);
+  shiftOut(getPin(INDEX_PIN_SHIFT_DATA), getPin(INDEX_PIN_SHIFT_CLOCK), MSBFIRST, m_shiftLed);
+  digitalWrite(getPin(INDEX_PIN_SHIFT_LATCH), HIGH);
+}
+
+void PicoProtoShield::shift7segWrite(byte left, byte right){
+  if(m_features & FEATURE_SHIFTS) {
+    //invert the input because the 7 segment leds are active low
+    m_shift7segLeft = ~left;
+    m_shift7segRight = ~right;
+    shiftWriteAll();
+  }
+}
+
+void PicoProtoShield::shift7segPrint(uint8_t num){
+  if(m_features & FEATURE_SHIFTS) {
+    byte left, right;
+    right = num % 10;
+    right = g_map_7seg[right] | ((num>=100)?DEC_7SEG:0x00); //get the digit and determine if the decimal is needed
+    left = (num / 10) % 10;
+    left = g_map_7seg[left] | ((num>=200)?DEC_7SEG:0x00);
+    
+    shift7segWrite(left, right);
+  }
+}
+
+void PicoProtoShield::shift7segPrintHex(uint8_t num){
+  if(m_features & FEATURE_SHIFTS) {
+    byte left, right;
+    right = num & 0x0F;
+    left = (num & 0xF0)>>4;
+    
+    shift7segWrite(g_map_7seg[left],g_map_7seg[right]);
+  }
+}
+
+void PicoProtoShield::shiftLedWrite(byte b){
+  if(m_features & FEATURE_SHIFTS) {
+    m_shiftLed = b;
+    shiftWriteAll();
+  }
+}
+
+void PicoProtoShield::shiftClear(){
+  if(m_features & FEATURE_SHIFTS) {
+    shift7segWrite(0x00,0x00);
+    shiftLedWrite(0x00);
+  }
+}
+
+void PicoProtoShield::shiftTestSequence(int wait){
+  if(m_features & FEATURE_SHIFTS) {
+    shiftLedWrite(0b10101010);
+    delay(wait);
+    shiftLedWrite(0b01010101);
+    delay(wait);
+    shiftLedWrite(0x00);
+
+    shift7segWrite(0b10101010, 0b10101010);
+    delay(wait);
+    shift7segWrite(0b01010101, 0b01010101);
+    delay(wait);
+    shift7segWrite(0b10101010, 0b01010101);
+    delay(wait);
+    shift7segWrite(0b01010101, 0b10101010);
+    delay(wait);
+    shift7segWrite(0x00, 0xFF);
+    delay(wait);
+    shift7segWrite(0xFF, 0x00);
+    delay(wait);
+    shiftClear();
+  }
+}
+
+
+void PicoProtoShield::takeTemperatureReading(){
+  if(!m_tempSensor){
+    m_oneWire = new OneWire(getPin(INDEX_PIN_TEMPERATURE));
+    m_tempSensor = new DallasTemperature(m_oneWire);
+  }
+
+  //Look for the sensor every time, in case it was not connected before
+  m_tempSensor->begin();
+
+  m_tempSensor->requestTemperatures();
+  m_temperatureC = m_tempSensor->getTempCByIndex(0);
+}
+
+
+void PicoProtoShield::clearAllDisplays(DISPLAYS exceptions){
+  if ( !(exceptions & DISPLAY_SHIFT_LEDS) ) {
+    shiftLedWrite(0x00);
+    }
+  if ( !(exceptions & DISPLAY_SHIFT_7SEG) ) {
+    shift7segWrite(0x00,0x00);
+  }
+  if ( !(exceptions & DISPLAY_OLED) ) {
+    if(m_oled){
+      m_oled->clearDisplay();
+      m_oled->display();
+    }
+  }
+  if ( !(exceptions & DISPLAY_RGB_LEDS) ) {
+    rgbClear();
+  }
+}
+
+#define MPU_OFFSET_SAMPLES 250
+#define MPU_GYRO_WEIGHT 0.98f //How much to trust the gyro over gravity when working out the angles
+#define MPU_MAX_GAP 0.5f      //Seconds. Turns made during a longer gap between readings were missed, so skip them
+
+//Keeps an angle between -limit and limit
+static float wrapAngle(float angle, float limit){
+  while(angle > limit)
+    angle -= 2 * limit;
+  while(angle < -limit)
+    angle += 2 * limit;
+  return angle;
+}
+
+void PicoProtoShield::mpuCalculateOffsets(int wait){
+  if(m_mpu){
+    sensors_event_t acc, gyro, temp;
+    float sum[3] = {0, 0, 0};
+
+    delay(wait);
+    //The board is not moving, so whatever the gyro says now is its error. Average lots of readings of it.
+    for(int i = 0; i < MPU_OFFSET_SAMPLES; i++) {
+      m_mpu->getEvent(&acc, &gyro, &temp);
+      sum[0] += gyro.gyro.x;
+      sum[1] += gyro.gyro.y;
+      sum[2] += gyro.gyro.z;
+      delay(3); //a new reading is ready about every 2.4ms
+    }
+    for(int i = 0; i < 3; i++) {
+      m_mpuGyroOffset[i] = sum[i] / MPU_OFFSET_SAMPLES * RAD_TO_DEG;
+      m_mpuAngle[i] = 0;
+    }
+    m_mpuHasAngle = false;
+  }
+}
+
+//The angles are worked out the same way as the MPU6050_light library, which the NanoProtoShield used.
+void PicoProtoShield::mpuUpdate(){
+  if(m_mpu){
+    sensors_event_t acc, gyro, temp;
+    m_mpu->getEvent(&acc, &gyro, &temp);
+
+    unsigned long now = micros();
+    float seconds = (now - m_mpuLastUpdate) / 1000000.0f;
+    m_mpuLastUpdate = now;
+
+    m_mpuTemp    = temp.temperature;
+    m_mpuAcc[0]  = acc.acceleration.x / SENSORS_GRAVITY_STANDARD;
+    m_mpuAcc[1]  = acc.acceleration.y / SENSORS_GRAVITY_STANDARD;
+    m_mpuAcc[2]  = acc.acceleration.z / SENSORS_GRAVITY_STANDARD;
+    m_mpuGyro[0] = gyro.gyro.x * RAD_TO_DEG - m_mpuGyroOffset[0];
+    m_mpuGyro[1] = gyro.gyro.y * RAD_TO_DEG - m_mpuGyroOffset[1];
+    m_mpuGyro[2] = gyro.gyro.z * RAD_TO_DEG - m_mpuGyroOffset[2];
+
+    //Gravity always points down, so it says how far the board is tilted
+    float x = m_mpuAcc[0], y = m_mpuAcc[1], z = m_mpuAcc[2];
+    float upsideDown = (z < 0) ? -1 : 1;
+    m_mpuAccAngleX =  atan2f(y, upsideDown * sqrtf(z*z + x*x)) * RAD_TO_DEG;
+    m_mpuAccAngleY = -atan2f(x, sqrtf(z*z + y*y)) * RAD_TO_DEG;
+
+    if(!m_mpuHasAngle || seconds > MPU_MAX_GAP) {
+      //First reading in a while, so gravity is all there is to go on. It can't see turns around Z.
+      m_mpuAngle[0] = m_mpuAccAngleX;
+      m_mpuAngle[1] = m_mpuAccAngleY;
+      m_mpuHasAngle = true;
+      return;
+    }
+
+    //The gyro is smooth but drifts. Gravity is jittery but never drifts. Mix them to get the best of both.
+    float differenceX = wrapAngle(m_mpuAngle[0] + m_mpuGyro[0] * seconds - m_mpuAccAngleX, 180);
+    float differenceY = wrapAngle(m_mpuAngle[1] + upsideDown * m_mpuGyro[1] * seconds - m_mpuAccAngleY, 90);
+    m_mpuAngle[0] = wrapAngle(m_mpuAccAngleX + MPU_GYRO_WEIGHT * differenceX, 180);
+    m_mpuAngle[1] = wrapAngle(m_mpuAccAngleY + MPU_GYRO_WEIGHT * differenceY, 90);
+    m_mpuAngle[2] += m_mpuGyro[2] * seconds;
+  }
+}
+
+static PinStatus buttonActionToInterruptType(BUTTON_ACTION ba, bool isRotary){
+  if(BUTTON_CHANGED == ba){
+    return CHANGE;
+  }
+  
+  if(isRotary){
+    if(BUTTON_PRESSED == ba){
+      return FALLING;
+    }
+    return RISING;
+  }
+  
+  if(BUTTON_PRESSED == ba){
+    return RISING;
+  }
+  return FALLING;
+}
+
+void PicoProtoShield::setUpButtonInterrupt(void (*buttonEvent)(void), const BUTTON_ACTION ba){
+  attachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_UP_BUTTON)), buttonEvent, buttonActionToInterruptType(ba, false));
+}
+
+void PicoProtoShield::setDownButtonInterrupt(void (*buttonEvent)(void), const BUTTON_ACTION ba){
+  attachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_DOWN_BUTTON)), buttonEvent, buttonActionToInterruptType(ba, false));
+}
+
+void PicoProtoShield::setRightButtonInterrupt(void (*buttonEvent)(void), const BUTTON_ACTION ba){
+  attachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_RIGHT_BUTTON)), buttonEvent, buttonActionToInterruptType(ba, false));
+}
+
+void PicoProtoShield::setLeftButtonInterrupt(void (*buttonEvent)(void), const BUTTON_ACTION ba){
+  attachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_LEFT_BUTTON)), buttonEvent, buttonActionToInterruptType(ba, false));
+}
+
+void PicoProtoShield::setRotaryEncoderButtonInterrupt(void (*buttonEvent)(void), const BUTTON_ACTION ba){
+  attachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_ROT_ENC_BUTTON)), buttonEvent, buttonActionToInterruptType(ba, true));
+}
+
+void PicoProtoShield::clearUpButtonInterrupt(){
+  detachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_UP_BUTTON)));
+}
+
+void PicoProtoShield::clearDownButtonInterrupt(){
+  detachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_DOWN_BUTTON)));
+}
+
+void PicoProtoShield::clearRightButtonInterrupt(){
+  detachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_RIGHT_BUTTON)));
+}
+
+void PicoProtoShield::clearLeftButtonInterrupt(){
+  detachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_LEFT_BUTTON)));
+}
+
+void PicoProtoShield::clearRotaryEncoderButtonInterrupt(){
+  detachInterrupt(digitalPinToInterrupt(getPin(INDEX_PIN_ROT_ENC_BUTTON)));
+}
+
+int PicoProtoShield::rotaryRead(){
+  return s_rotaryEncoderValue;
+}
+
+void PicoProtoShield::rotaryWrite(int value){
+  s_rotaryEncoderValue = value;
+}
+
+void PicoProtoShield::rotaryEnableMomemtum(){
+  s_rotaryEncoderHasMomentum = true;
+}
+
+void PicoProtoShield::rotaryDisableMomemtum(){
+  s_rotaryEncoderHasMomentum = false;
+}
+
+bool PicoProtoShield::rotaryGetMomemtum(){
+  return s_rotaryEncoderHasMomentum;
+}
+
+int incrementValueWithMaxRollover(int value, int max) {
+  return (value + 1) % max;
+}
+
+int decrementValueWithMaxRollover(int value, int max) {
+  if (--value < 0)
+    value = max - 1;
+  value %= max;
+  return value;
+}
+
+void initializePinIndexToDefault(byte *iPen) {
+  if(iPen){
+    iPen[INDEX_PIN_LEFT_BUTTON]    = PIN_DEFAULT_LEFT_BUTTON;
+    iPen[INDEX_PIN_RIGHT_BUTTON]   = PIN_DEFAULT_RIGHT_BUTTON;
+    iPen[INDEX_PIN_UP_BUTTON]      = PIN_DEFAULT_UP_BUTTON;
+    iPen[INDEX_PIN_DOWN_BUTTON]    = PIN_DEFAULT_DOWN_BUTTON;
+    iPen[INDEX_PIN_ROT_ENC_BUTTON] = PIN_DEFAULT_ROT_ENC_BUTTON;
+    iPen[INDEX_PIN_ROT_ENC_A]      = PIN_DEFAULT_ROT_ENC_A;
+    iPen[INDEX_PIN_ROT_ENC_B]      = PIN_DEFAULT_ROT_ENC_B;
+    iPen[INDEX_PIN_SHIFT_LATCH]    = PIN_DEFAULT_SHIFT_LATCH;
+    iPen[INDEX_PIN_SHIFT_CLOCK]    = PIN_DEFAULT_SHIFT_CLOCK;
+    iPen[INDEX_PIN_SHIFT_DATA]     = PIN_DEFAULT_SHIFT_DATA;
+    iPen[INDEX_PIN_TEMPERATURE]    = PIN_DEFAULT_TEMPERATURE;
+    iPen[INDEX_PIN_RGB_LED]        = PIN_DEFAULT_RGB_LED;
+    iPen[INDEX_PIN_POT1]           = PIN_DEFAULT_POT1;
+    iPen[INDEX_PIN_POT2]           = PIN_DEFAULT_POT2;
+    iPen[INDEX_PIN_POT3]           = PIN_DEFAULT_POT3;
+    iPen[INDEX_PIN_PHOTO]          = PIN_DEFAULT_PHOTO;
+    iPen[INDEX_PIN_IR_RX]          = PIN_DEFAULT_IR_RX;
+    iPen[INDEX_PIN_IR_TX]          = PIN_DEFAULT_IR_TX;
+    iPen[INDEX_PIN_I2C_SDA]        = PIN_DEFAULT_I2C_SDA;
+    iPen[INDEX_PIN_I2C_SCL]        = PIN_DEFAULT_I2C_SCL;
+    iPen[INDEX_PIN_I2S_BCLK]       = PIN_DEFAULT_I2S_BCLK;
+    iPen[INDEX_PIN_I2S_LRCLK]      = PIN_DEFAULT_I2S_LRCLK;
+    iPen[INDEX_PIN_I2S_DATA]       = PIN_DEFAULT_I2S_DATA;
+    iPen[INDEX_PIN_MPU_INT]        = PIN_DEFAULT_MPU_INT;
+  }
+}
+
+//Interrupt Service Routine for the rotary encoder. Runs every time pin A or pin B changes.
+//
+//Turning the knob one way switches the pins in this order:   A on,  B on,  A off, B off
+//Turning it the other way switches them in the other order:  B on,  A on,  B off, A off
+//So each change is one step forward or one step backward. When both pins are off again
+//the turn is finished, and the direction with the most steps wins.
+static void rotaryEncoderIsr() {
+  //Which way each change goes. Look it up with the old and new pins: 0b(old A)(old B)(new A)(new B)
+  static const int8_t stepTable[16] = {
+     0, -1,  1,  0,
+     1,  0,  0, -1,
+    -1,  0,  0,  1,
+     0,  1, -1,  0
+  };
+  static byte lastPins = 0;
+  static int steps = 0;
+  static unsigned long lastTurnTime = 0;
+
+  byte pins = (digitalRead(s_rotaryEncoderPinA) == HIGH ? 0b10 : 0) | (digitalRead(s_rotaryEncoderPinB) == HIGH ? 0b01 : 0);
+  steps += stepTable[(lastPins << 2) | pins];
+  lastPins = pins;
+
+  if(pins != 0)
+    return; //still in the middle of a turn
+
+  if(steps >= 2 || steps <= -2) {
+    int increment = 1;
+
+    if(s_rotaryEncoderHasMomentum) {
+      //The faster it is twisted, the more each turn counts
+      unsigned long interval = millis() - lastTurnTime;
+      if(interval < 10)
+        increment = 5;
+      else if(interval < 20)
+        increment = 3;
+      else if(interval < 50)
+        increment = 2;
+    }
+    lastTurnTime = millis();
+
+    s_rotaryEncoderValue = s_rotaryEncoderValue + (steps > 0 ? increment : -increment);
+  }
+  steps = 0;
+}
