@@ -3,13 +3,12 @@
 
 #include "Arduino.h"
 #include <SPI.h> //for talking to OLED display
-#include <Wire.h> //for talking to OLED display
+#include <Wire.h> //for talking to OLED display and the gyro/accelerometer
 #include <Adafruit_GFX.h> //for talking to OLED display
 #include <Adafruit_SSD1306.h> //for talking to OLED display
 #include <Adafruit_NeoPixel.h> //for talking to RGB LEDs
 #include <OneWire.h> //for talking to one wire devices like the temperature sensor.
 #include <DallasTemperature.h> //for talking to the temperature sensor
-#include <Adafruit_LSM6DS3TRC.h> //for talking to the gyro/accelerometer
 
 
 // ------------- RGB LED DEFINES -------------
@@ -28,7 +27,7 @@
 
 
 // ------------- GYRO/ACCELEROMETER DEFINES -------------
-#define MPU_ADDRESS 0x6A //I2C address of the LSM6DS3TR-C
+#define MPU_ADDRESS 0x6A //I2C address of the LSM6DSV or LSM6DS3TR-C
 
 
 // ------------- ANALOG DEFINES -------------
@@ -328,6 +327,10 @@ class PicoProtoShield {
 
     private:
     void shiftWriteAll();
+    bool mpuBegin();
+    bool mpuWriteRegister(byte reg, byte value);
+    bool mpuReadRegisters(byte reg, byte values[], byte count);
+    bool mpuReadSensor(float acc[3], float gyro[3], float *temp);
 
     FEATURES                m_features;
     byte                    m_pinout[INDEX_PIN_COUNT];
@@ -335,7 +338,6 @@ class PicoProtoShield {
     Adafruit_SSD1306        *m_oled;
     OneWire                 *m_oneWire;
     DallasTemperature       *m_tempSensor;
-    Adafruit_LSM6DS3TRC     *m_mpu;
     Adafruit_NeoPixel       *m_rgb;
 
     byte                    m_shift7segLeft;
@@ -346,6 +348,7 @@ class PicoProtoShield {
 
     float                   m_temperatureC;
 
+    bool                    m_mpuFound;
     float                   m_mpuTemp;
     float                   m_mpuAcc[3];
     float                   m_mpuGyro[3];

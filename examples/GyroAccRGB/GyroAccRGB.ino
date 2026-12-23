@@ -1,7 +1,7 @@
 /*  GyroAccRGB.ino
 
     Purpose:
-      Learn how to get readings from the Gyroscope/acceleromter (LSM6DS3TR-C).
+      Learn how to get readings from the Gyroscope/acceleromter (LSM6DSV).
       Learn how to set the RGB color of the 8 RGB LEDs.
 
     What it does:

@@ -34,7 +34,6 @@ void loop() {
    - Adafruit SSD1306
    - Adafruit GFX Library
    - Adafruit NeoPixel
-   - Adafruit LSM6DS
    - OneWire
    - DallasTemperature
    - LiquidCrystal I2C (only for the CountTwistsWith1602LCD example)
