@@ -15,7 +15,7 @@
 
     Special Notes:
       The light sensor only works when jumper JP1 is set to LIGHT. It shares a
-      pin with pot 3.
+      pin with pot 3 and the microphone.
 */
 
 #include "PicoProtoShield.h"

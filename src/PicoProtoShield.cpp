@@ -47,6 +47,7 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
   m_oneWire    = NULL;
   m_tempSensor = NULL;
   m_rgb        = NULL;
+  m_servo      = NULL;
 
   //Initialize the class's memory of what data the shift registers have
   m_shift7segLeft  = 0xFF;
@@ -68,6 +69,14 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
     m_mpuAngle[i]      = 0;
   }
 
+  m_micLoudness     = 0;
+  m_micTone         = 0;
+  m_micBackground   = 0;
+  m_micUpdateCount  = 0;
+  m_micWhistleCount = 0;
+  m_micClap         = false;
+  m_micLastClap     = 0;
+
   initializePinIndexToDefault(m_pinout);
 }
 
@@ -76,6 +85,7 @@ PicoProtoShield::~PicoProtoShield() {
   delete(m_tempSensor);
   delete(m_oneWire);
   delete(m_rgb);
+  delete(m_servo);
 }
 
 void PicoProtoShield::begin(const byte pinout[]){
@@ -85,9 +95,10 @@ void PicoProtoShield::begin(const byte pinout[]){
     }
   }
 
-  //The OLED and the gyro/accelerometer share the I2C bus
+  //The OLED, the gyro/accelerometer, and the battery gauge share the I2C bus
   Wire.setSDA(getPin(INDEX_PIN_I2C_SDA));
   Wire.setSCL(getPin(INDEX_PIN_I2C_SCL));
+  Wire.begin();
 
   if( m_features & FEATURE_MPU ) {
     m_mpuFound = mpuBegin(); //if the sensor does not answer, carry on without it and all of its readings will be 0
@@ -371,12 +382,12 @@ bool PicoProtoShield::mpuWriteRegister(byte reg, byte value){
   return Wire.endTransmission() == 0;
 }
 
-bool PicoProtoShield::mpuReadRegisters(byte reg, byte values[], byte count){
-  Wire.beginTransmission(MPU_ADDRESS);
+bool PicoProtoShield::i2cReadRegisters(byte address, byte reg, byte values[], byte count){
+  Wire.beginTransmission(address);
   Wire.write(reg);
   if(Wire.endTransmission(false) != 0)
     return false;
-  if(Wire.requestFrom(MPU_ADDRESS, (int)count) != count)
+  if(Wire.requestFrom(address, (int)count) != count)
     return false;
   for(int i = 0; i < count; i++)
     values[i] = Wire.read();
@@ -387,8 +398,7 @@ bool PicoProtoShield::mpuReadRegisters(byte reg, byte values[], byte count){
 bool PicoProtoShield::mpuBegin(){
   byte id, control;
 
-  Wire.begin();
-  if(!mpuReadRegisters(MPU_REG_WHO_AM_I, &id, 1))
+  if(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_WHO_AM_I, &id, 1))
     return false;
   if(id != MPU_ID_LSM6DSV && id != MPU_ID_LSM6DS3TRC)
     return false;
@@ -400,7 +410,7 @@ bool PicoProtoShield::mpuBegin(){
     delay(1);
     if(++tries > 50)
       return false;
-  } while(!mpuReadRegisters(MPU_REG_CTRL3, &control, 1) || (control & MPU_CTRL3_RESET));
+  } while(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_CTRL3, &control, 1) || (control & MPU_CTRL3_RESET));
 
   bool ok = mpuWriteRegister(MPU_REG_CTRL3, MPU_CTRL3_NORMAL);
   if(id == MPU_ID_LSM6DSV) {
@@ -420,7 +430,7 @@ bool PicoProtoShield::mpuReadSensor(float acc[3], float gyro[3], float *temp){
   byte raw[14];
   int16_t counts[7];
 
-  if(!mpuReadRegisters(MPU_REG_READINGS, raw, sizeof(raw)))
+  if(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_READINGS, raw, sizeof(raw)))
     return false;
   for(int i = 0; i < 7; i++)
     counts[i] = (int16_t)(raw[2*i] | (raw[2*i + 1] << 8)); //low byte comes first
@@ -505,6 +515,175 @@ void PicoProtoShield::mpuUpdate(){
     m_mpuAngle[1] = wrapAngle(m_mpuAccAngleY + MPU_GYRO_WEIGHT * differenceY, 90);
     m_mpuAngle[2] += m_mpuGyro[2] * seconds;
   }
+}
+
+#define MIC_SAMPLES 512         //how many readings to take each time
+#define MIC_SAMPLE_MICROS 50    //time between readings, so 20000 readings per second
+#define MIC_SAMPLE_RATE (1000000.0f / MIC_SAMPLE_MICROS)
+#define MIC_BLOCK 32            //readings are checked for claps in small blocks, because claps are short
+#define MIC_LONGEST_WAVE 200    //readings in one wave of the lowest tone, 100 Hz
+#define MIC_CLEAR_TONE 0.8f     //how well the waves have to match each other to call it a tone (1 is perfect)
+
+//Finds the top of the curve that goes through three neighboring points. Returns how far it is from the middle one.
+static float findPeakOffset(float left, float middle, float right, float *height){
+  float bend = left - 2 * middle + right;
+  float offset = (bend < 0) ? 0.5f * (left - right) / bend : 0;
+  *height = middle - 0.25f * (left - right) * offset;
+  return offset;
+}
+
+//Finds the pitch of a sound in Hz, or 0 if it isn't a clear tone.
+//
+//A tone is the same wave over and over. So slide a copy of the sound along itself and see how well it matches.
+//Noise never matches, but a tone matches again every time it has moved by exactly one wave.
+static float findTone(const int16_t sound[]){
+  static float match[MIC_LONGEST_WAVE + 2]; //1 is a perfect match, 0 is nothing alike, -1 is exactly opposite
+
+  long energy = 0;
+  for(int i = 0; i < MIC_SAMPLES; i++)
+    energy += 2L * sound[i] * sound[i];
+  for(int shift = 0; shift < MIC_LONGEST_WAVE + 2; shift++) {
+    long sum = 0;
+    for(int i = 0; i + shift < MIC_SAMPLES; i++)
+      sum += (long)sound[i] * sound[i + shift];
+    match[shift] = (energy > 0) ? 2.0f * sum / energy : 0;
+    //the next shift has one less reading at each end to compare
+    long first = sound[shift], last = sound[MIC_SAMPLES - 1 - shift];
+    energy -= first * first + last * last;
+  }
+
+  //Every sound matches itself before it has moved much, so skip ahead to where it stops matching
+  int start = 1;
+  while(start <= MIC_LONGEST_WAVE && match[start] > 0)
+    start++;
+
+  float best = 0, height;
+  for(int i = start; i <= MIC_LONGEST_WAVE; i++) {
+    if(match[i] > match[i - 1] && match[i] >= match[i + 1]) {
+      findPeakOffset(match[i - 1], match[i], match[i + 1], &height);
+      best = max(best, height);
+    }
+  }
+  if(best < MIC_CLEAR_TONE)
+    return 0;
+
+  //It also matches after 2 waves, 3 waves, and so on. The first good match is one wave.
+  float wave = 0;
+  for(int i = start; i <= MIC_LONGEST_WAVE && wave == 0; i++) {
+    if(match[i] > match[i - 1] && match[i] >= match[i + 1]) {
+      float offset = findPeakOffset(match[i - 1], match[i], match[i + 1], &height);
+      if(height > 0.85f * best)
+        wave = i + offset;
+    }
+  }
+  if(wave == 0)
+    return 0;
+
+  //High tones only have a few readings per wave. Measuring across many waves gives a more exact answer.
+  for(int waves = 2; waves * wave < MIC_LONGEST_WAVE; waves++) {
+    int i = lroundf(waves * wave);
+    if(match[i - 1] > match[i])
+      i--;
+    else if(match[i + 1] > match[i])
+      i++;
+    if(i > MIC_LONGEST_WAVE || match[i] < match[i - 1] || match[i] < match[i + 1])
+      break;
+    wave = (i + findPeakOffset(match[i - 1], match[i], match[i + 1], &height)) / waves;
+  }
+  return MIC_SAMPLE_RATE / wave;
+}
+
+void PicoProtoShield::micUpdate(){
+  static int16_t sound[MIC_SAMPLES];
+
+  //Listen
+  long total = 0;
+  unsigned long nextTime = micros();
+  for(int i = 0; i < MIC_SAMPLES; i++) {
+    while((long)(micros() - nextTime) < 0)
+      ; //wait for exactly the right time
+    nextTime += MIC_SAMPLE_MICROS;
+    sound[i] = analogRead(getPin(INDEX_PIN_MIC));
+    total += sound[i];
+  }
+
+  //Silence reads about half way up. Take that away so sound swings above and below 0.
+  int middle = total / MIC_SAMPLES;
+  float energy = 0, blockEnergy = 0, loudestBlock = 0;
+  for(int i = 0; i < MIC_SAMPLES; i++) {
+    sound[i] -= middle;
+    blockEnergy += (long)sound[i] * sound[i];
+    if(i % MIC_BLOCK == MIC_BLOCK - 1) {
+      energy += blockEnergy;
+      loudestBlock = max(loudestBlock, blockEnergy);
+      blockEnergy = 0;
+    }
+  }
+  m_micLoudness = sqrtf(energy / MIC_SAMPLES) * ANALOG_TO_VOLTAGE;
+  loudestBlock  = sqrtf(loudestBlock / MIC_BLOCK) * ANALOG_TO_VOLTAGE;
+
+  m_micTone = (m_micLoudness >= MIC_QUIET) ? findTone(sound) : 0;
+
+  if(m_micTone >= MIC_WHISTLE_LOWEST && m_micTone <= MIC_WHISTLE_HIGHEST)
+    m_micWhistleCount++;
+  else
+    m_micWhistleCount = 0;
+
+  //A clap is a sudden, loud sound that isn't a tone. The first few updates are for learning how loud the room is.
+  m_micClap = m_micUpdateCount >= 4 &&
+              m_micTone == 0 &&
+              loudestBlock >= MIC_CLAP_VOLTAGE &&
+              loudestBlock >= m_micBackground * MIC_CLAP_JUMP &&
+              millis() - m_micLastClap > MIC_CLAP_GAP;
+  if(m_micClap)
+    m_micLastClap = millis();
+
+  //Slowly follow how loud the room is. The limit keeps one clap from hiding the next one.
+  if(m_micUpdateCount < 4) {
+    m_micUpdateCount++;
+    m_micBackground = max(m_micBackground, m_micLoudness);
+  } else {
+    m_micBackground += 0.1f * (min(m_micLoudness, 2 * m_micBackground + 0.01f) - m_micBackground);
+  }
+}
+
+bool PicoProtoShield::micHearsTone(float hz, float percent){
+  return m_micTone > 0 && fabsf(m_micTone - hz) <= hz * percent / 100;
+}
+
+void PicoProtoShield::servoWrite(int degrees){
+  degrees = constrain(degrees, 0, 180);
+  if(!m_servo)
+    m_servo = new Servo();
+  if(!m_servo->attached())
+    m_servo->attach(getPin(INDEX_PIN_SERVO), DEFAULT_MIN_PULSE_WIDTH, DEFAULT_MAX_PULSE_WIDTH, degrees); //go straight there
+  m_servo->write(degrees);
+}
+
+void PicoProtoShield::servoRelease(){
+  if(m_servo)
+    m_servo->detach();
+}
+
+#define BATTERY_REG_VOLTS   0x02
+#define BATTERY_REG_PERCENT 0x04
+
+bool PicoProtoShield::batteryFound(){
+  return batteryVolts() > 0;
+}
+
+float PicoProtoShield::batteryVolts(){
+  byte raw[2]; //high byte comes first
+  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 2))
+    return 0;
+  return ((raw[0] << 8) | raw[1]) * 0.000078125f;
+}
+
+float PicoProtoShield::batteryPercent(){
+  byte raw[2];
+  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_PERCENT, raw, 2))
+    return 0;
+  return min(((raw[0] << 8) | raw[1]) / 256.0f, 100.0f); //the gauge can go a little over 100
 }
 
 static PinStatus buttonActionToInterruptType(BUTTON_ACTION ba, bool isRotary){
@@ -622,6 +801,8 @@ void initializePinIndexToDefault(byte *iPen) {
     iPen[INDEX_PIN_I2S_LRCLK]      = PIN_DEFAULT_I2S_LRCLK;
     iPen[INDEX_PIN_I2S_DATA]       = PIN_DEFAULT_I2S_DATA;
     iPen[INDEX_PIN_MPU_INT]        = PIN_DEFAULT_MPU_INT;
+    iPen[INDEX_PIN_MIC]            = PIN_DEFAULT_MIC;
+    iPen[INDEX_PIN_SERVO]          = PIN_DEFAULT_SERVO;
   }
 }
 
