@@ -32,7 +32,7 @@
 
 
 // ------------- BATTERY DEFINES -------------
-#define BATTERY_ADDRESS 0x36 //I2C address of the MAX17048 battery gauge
+#define BATTERY_ADDRESS 0x62 //I2C address of the CW2015 battery gauge
 
 
 // ------------- MICROPHONE DEFINES -------------
@@ -333,6 +333,7 @@ class PicoProtoShield {
     void servoRelease();
 
     //The battery gauge. All of these are 0/false if the gauge doesn't answer, which is normal without a battery.
+    //The first reading after a battery is connected can take up to half a second, because the gauge has to wake up.
     //With USB plugged in and no battery, the charger can fool the gauge into showing numbers that mean nothing.
     bool batteryFound();
     float batteryVolts();   //about 4.2 is full and 3.3 is nearly empty
@@ -372,7 +373,9 @@ class PicoProtoShield {
     private:
     void shiftWriteAll();
     bool mpuBegin();
+    bool batteryWake();
     bool mpuWriteRegister(byte reg, byte value);
+    bool i2cWriteRegister(byte address, byte reg, byte value);
     bool i2cReadRegisters(byte address, byte reg, byte values[], byte count);
     bool mpuReadSensor(float acc[3], float gyro[3], float *temp);
 

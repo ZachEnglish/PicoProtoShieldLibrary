@@ -376,7 +376,11 @@ void PicoProtoShield::clearAllDisplays(DISPLAYS exceptions){
 #define MPU_COUNTS_PER_C      256.0f    //0 means 25 degrees C
 
 bool PicoProtoShield::mpuWriteRegister(byte reg, byte value){
-  Wire.beginTransmission(MPU_ADDRESS);
+  return i2cWriteRegister(MPU_ADDRESS, reg, value);
+}
+
+bool PicoProtoShield::i2cWriteRegister(byte address, byte reg, byte value){
+  Wire.beginTransmission(address);
   Wire.write(reg);
   Wire.write(value);
   return Wire.endTransmission() == 0;
@@ -665,25 +669,55 @@ void PicoProtoShield::servoRelease(){
     m_servo->detach();
 }
 
-#define BATTERY_REG_VOLTS   0x02
-#define BATTERY_REG_PERCENT 0x04
+#define BATTERY_REG_VOLTS      0x02 //2 bytes, high byte first
+#define BATTERY_REG_PERCENT    0x04 //whole percent, then 1/256ths of a percent
+#define BATTERY_REG_MODE       0x0A
+#define BATTERY_MODE_ASLEEP    0b11000000 //both of these bits are on while the gauge sleeps
+#define BATTERY_MODE_AWAKE     0b00000000
+#define BATTERY_VOLTS_PER_COUNT 0.000305f
+#define BATTERY_WAKE_TIME      500  //most milliseconds to wait for the first reading
+
+//The gauge is asleep when a battery is first connected. Wakes it up if it needs it.
+//Returns false if the gauge doesn't answer.
+bool PicoProtoShield::batteryWake(){
+  byte mode;
+  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_MODE, &mode, 1))
+    return false;
+  if((mode & BATTERY_MODE_ASLEEP) != BATTERY_MODE_ASLEEP)
+    return true; //already awake
+
+  if(!i2cWriteRegister(BATTERY_ADDRESS, BATTERY_REG_MODE, BATTERY_MODE_AWAKE))
+    return false;
+
+  //Wait for its first reading. Until then the voltage is 0 or the percent is more than 100.
+  unsigned long startTime = millis();
+  while(millis() - startTime < BATTERY_WAKE_TIME) {
+    byte raw[3];
+    delay(10);
+    if(i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 3) && (raw[0] | raw[1]) != 0 && raw[2] <= 100)
+      break;
+  }
+  return true;
+}
 
 bool PicoProtoShield::batteryFound(){
   return batteryVolts() > 0;
 }
 
 float PicoProtoShield::batteryVolts(){
-  byte raw[2]; //high byte comes first
-  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 2))
+  byte raw[2];
+  if(!batteryWake() || !i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 2))
     return 0;
-  return ((raw[0] << 8) | raw[1]) * 0.000078125f;
+  return (((raw[0] & 0b00111111) << 8) | raw[1]) * BATTERY_VOLTS_PER_COUNT; //only 14 of the 16 bits are used
 }
 
 float PicoProtoShield::batteryPercent(){
   byte raw[2];
-  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_PERCENT, raw, 2))
+  if(!batteryWake() || !i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_PERCENT, raw, 2))
     return 0;
-  return min(((raw[0] << 8) | raw[1]) / 256.0f, 100.0f); //the gauge can go a little over 100
+  if(raw[0] > 100)
+    return 0; //the gauge hasn't worked it out yet
+  return min(raw[0] + raw[1] / 256.0f, 100.0f);
 }
 
 static PinStatus buttonActionToInterruptType(BUTTON_ACTION ba, bool isRotary){

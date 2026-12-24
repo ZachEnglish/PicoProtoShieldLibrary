@@ -96,7 +96,7 @@ Two pins are shared, and a jumper picks which part is connected:
 | JP1 | GP28 | **POT3** (pot 3) or **LIGHT** (light sensor) |
 | JP3 | GP27 | **POT2** (pot 2) or **MIC** (microphone) |
 
-The motion sensor (0x6A), battery gauge (0x36), and OLED (0x3C) share the I2C pins.
+The motion sensor (0x6A), battery gauge (0x62), and OLED (0x3C) share the I2C pins.
 
 If you rewire the board, pass your own pinout to `begin()`. The DrawCircle example shows how.
 
