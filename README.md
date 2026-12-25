@@ -2,7 +2,7 @@
 
 An Arduino library for the [PicoProtoShield](https://github.com/ZachEnglish/PicoProtoShield), a learning board for young students of computer science and electronics. It wraps every part on the board in one simple object, so students can start doing fun things right away.
 
-It is the Raspberry Pi Pico 2 version of the [NanoProtoShield library](https://github.com/ZachEnglish/NanoProtoShield), with the same function names and the same examples.
+It is the Raspberry Pi Pico 2 version of the [NanoProtoShield library](https://github.com/ZachEnglish/NanoProtoShield), with the same function names the same examples, and new ones for the parts the old board did not have.
 
 > **Status:** The board has not been built yet. Every example compiles for the Pico 2, but nothing here has run on real hardware.
 
@@ -34,7 +34,6 @@ void loop() {
    - Adafruit SSD1306
    - Adafruit GFX Library
    - Adafruit NeoPixel
-   - Adafruit LSM6DS
    - OneWire
    - DallasTemperature
    - LiquidCrystal I2C (only for the CountTwistsWith1602LCD example)
@@ -49,6 +48,8 @@ If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button w
 | --- | --- |
 | AnalogToRGB | Three knobs mix the color of the RGB LEDs |
 | AnimateBitmap | Smiley faces fall down the OLED |
+| BatteryLevel | Show how full the battery is |
+| ClapLights | Clap to turn the lights on and off |
 | CountTwists | Count knob turns on the two digits |
 | CountTwistsMomentumOLED | Faster twists count for more |
 | CountTwistsWith1602LCD | Use an add-on LCD |
@@ -58,12 +59,15 @@ If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button w
 | LightSensingLights | A light meter on the red LEDs |
 | MemoryRGB | Color memory game with saved settings |
 | RotaryLight | Move a light with the knob |
+| SerialMessages | Two boards send button presses to each other |
+| ServoKnob | Turn a servo motor with a knob |
 | ShowButtonPress | Read a button directly |
 | ShowButtonPressInterrupt | Count button presses with interrupts |
 | SpeedGame | Reaction time game |
 | TemperatureToRGB | Warm the sensor to go from blue to red |
 | Thermostat | Control a heater relay |
 | VerifyBoard | Test the whole board |
+| WhistleColors | Whistle to pick a color |
 
 ## Pins
 
@@ -78,15 +82,37 @@ These are the connections when every jumper cap is fitted. In code, use GPIO num
 | Encoder A | GP2 | Motion sensor interrupt | GP21 |
 | Encoder B | GP3 | RGB LEDs | GP22 |
 | Encoder button | GP13 | Pot 1 | GP26 |
-| I2C SDA | GP4 | Pot 2 | GP27 |
+| I2C SDA | GP4 | Pot 2 or microphone | GP27 |
 | I2C SCL | GP5 | Pot 3 or light sensor | GP28 |
 | Speaker clock (BCLK) | GP10 | Infrared receiver | GP14 |
 | Speaker word clock (LRCLK) | GP11 | Infrared LED | GP15 |
-| Speaker data | GP12 | Spare | GP0, GP1, GP16 |
+| Speaker data | GP12 | Servo | GP16 |
+| Serial TX | GP0 | Serial RX | GP1 |
 
-**Pot 3 and the light sensor share GP28.** Jumper JP1 picks which one is connected, so `pot3Read()` and `lightMeterRead()` return the same number.
+Two pins are shared, and a jumper picks which part is connected:
+
+| Jumper | Pin | Choices |
+| --- | --- | --- |
+| JP1 | GP28 | **POT3** (pot 3) or **LIGHT** (light sensor) |
+| JP3 | GP27 | **POT2** (pot 2) or **MIC** (microphone) |
+
+The motion sensor (0x6A), battery gauge (0x62), and OLED (0x3C) share the I2C pins.
 
 If you rewire the board, pass your own pinout to `begin()`. The DrawCircle example shows how.
+
+## Listening for sounds
+
+Set jumper JP3 to **MIC**. Call `micUpdate()` in every loop, then ask what it heard:
+
+| Function | What it tells you |
+| --- | --- |
+| `micHeardClap()` | True once for each clap |
+| `micHearsWhistle()` | True while someone whistles |
+| `micHearsTone(440)` | True while a tone close to 440 Hz plays |
+| `micGetTone()` | The pitch in Hz, or 0 if there is no clear tone |
+| `micGetLoudness()` | How loud it is, in volts |
+
+Each `micUpdate()` listens for about 1/40 of a second. Sounds made while the sketch is doing something slow, such as drawing on the OLED, are missed. The limits for what counts as a clap or whistle are the `MIC_` values in `PicoProtoShield.h`. They still need tuning on a real board.
 
 ## Moving a sketch from the NanoProtoShield
 

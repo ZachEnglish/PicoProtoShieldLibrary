@@ -12,8 +12,9 @@
       None
 
     Special Notes:
-      Pot 3 only works when jumper JP1 is set to POT 3. It shares a pin with the
-      light sensor.
+      Pot 2 only works when jumper JP3 is set to POT2. It shares a pin with the
+      microphone. Pot 3 only works when jumper JP1 is set to POT3. It shares a
+      pin with the light sensor.
 */
 
 #include "PicoProtoShield.h"

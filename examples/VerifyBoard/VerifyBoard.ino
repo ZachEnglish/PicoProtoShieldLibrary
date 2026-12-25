@@ -13,8 +13,9 @@
 
     Special Notes:
       Don't worry about trying to understand all of this one! It is big.
-      Pot 3 and the light sensor share a pin. Set jumper JP1 to POT 3 for the pot
-      test and to LIGHT for the light sensor test.
+      Some parts share a pin: pot 3 with the light sensor (jumper JP1), and pot 2
+      with the microphone (jumper JP3). The screen says how to set the jumpers.
+      The servo test only moves something if a servo is plugged in.
 */
 
 #include "PicoProtoShield.h"
@@ -34,12 +35,16 @@ enum TESTS {
   TEST_TEMPERATURE,
   TEST_IR,
   TEST_MPU,
+  TEST_MIC,
+  TEST_SERVO,
+  TEST_BATTERY,
   TEST_COUNT_OF_TESTS
 };
 volatile TESTS g_currentTest = TEST_RGB_LEDS;
 TESTS g_lastTest = TEST_COUNT_OF_TESTS;
 int g_counter; //incremented every loop cycle. Used by some tests to show change
 long g_timer = 0; //timer used for gyro calculations
+int g_claps = 0; //how many claps the microphone test has heard
 
 //declare these functions before they are used so the compiler is happy
 //they are defined at the end of the file (after the loop)
@@ -60,8 +65,11 @@ void loop() {
   float lightLevel = 0.0f;
   byte whichBit = 0;
   //Every test in the list below should have a "if(isFirstTime)" call at the beginning of the test to protect the setup
-  bool skipOled = (g_currentTest == TEST_SHIFT_LEDS_FAST || g_currentTest == TEST_7SEG_FAST || g_currentTest == TEST_ROTARY || g_currentTest == TEST_MPU );
+  bool skipOled = (g_currentTest == TEST_SHIFT_LEDS_FAST || g_currentTest == TEST_7SEG_FAST || g_currentTest == TEST_ROTARY || g_currentTest == TEST_MPU || g_currentTest == TEST_MIC );
   bool isFirstTime = g_lastTest != g_currentTest;
+
+  if (isFirstTime && g_lastTest == TEST_SERVO)
+    g_pps.servoRelease();
 
   g_lastTest = g_currentTest;
 
@@ -129,7 +137,7 @@ void loop() {
       g_pps.oledPrint(F("POT1(V): ")); g_pps.oledPrintln(g_pps.pot1Read(), 3);
       g_pps.oledPrint(F("POT2(V): ")); g_pps.oledPrintln(g_pps.pot2Read(), 3);
       g_pps.oledPrint(F("POT3(V): ")); g_pps.oledPrintln(g_pps.pot3Read(), 3);
-      g_pps.oledPrintln(F("Set JP1 to POT 3."));
+      g_pps.oledPrintln(F("Set JP3 to POT2 and JP1 to POT3."));
       g_pps.oledDisplay();
       break;
 
@@ -166,6 +174,35 @@ void loop() {
         g_pps.oledDisplay();
         g_timer = millis();
       }
+      break;
+
+    case TEST_MIC:
+      if (isFirstTime) {
+        setUpTest(F("Microphone"), F("Set JP3 to MIC. Clap to count on the 7 segment, louder lights more LEDs."), true, DISPLAY_SHIFT_LEDS | DISPLAY_SHIFT_7SEG);
+        g_claps = 0;
+      }
+      g_pps.micUpdate();
+      if (g_pps.micHeardClap())
+        g_claps++;
+      g_pps.shift7segPrint(g_claps);
+      whichBit = min(g_pps.micGetLoudness() * 8.0f, 8.0f);
+      g_pps.shiftLedWrite((1 << whichBit) - 1);
+      break;
+
+    case TEST_SERVO:
+      setUpTest(F("Servo"), F("Turning back and forth"));
+      g_pps.servoWrite((millis() / 1000) % 2 ? 135 : 45);
+      break;
+
+    case TEST_BATTERY:
+      setUpTest(F("Battery"), NULL, false);
+      if (g_pps.batteryFound()) {
+        g_pps.oledPrint(F("Volts: ")); g_pps.oledPrintln(g_pps.batteryVolts(), 2);
+        g_pps.oledPrint(F("Percent: ")); g_pps.oledPrintln(g_pps.batteryPercent(), 0);
+      } else {
+        g_pps.oledPrintln(F("No battery found"));
+      }
+      g_pps.oledDisplay();
       break;
 
     case TEST_COUNT_OF_TESTS: //not a real test, just how many there are

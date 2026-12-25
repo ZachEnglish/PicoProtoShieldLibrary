@@ -3,13 +3,13 @@
 
 #include "Arduino.h"
 #include <SPI.h> //for talking to OLED display
-#include <Wire.h> //for talking to OLED display
+#include <Wire.h> //for talking to OLED display and the gyro/accelerometer
 #include <Adafruit_GFX.h> //for talking to OLED display
 #include <Adafruit_SSD1306.h> //for talking to OLED display
 #include <Adafruit_NeoPixel.h> //for talking to RGB LEDs
 #include <OneWire.h> //for talking to one wire devices like the temperature sensor.
+#include <Servo.h> //for moving a servo motor
 #include <DallasTemperature.h> //for talking to the temperature sensor
-#include <Adafruit_LSM6DS3TRC.h> //for talking to the gyro/accelerometer
 
 
 // ------------- RGB LED DEFINES -------------
@@ -28,7 +28,21 @@
 
 
 // ------------- GYRO/ACCELEROMETER DEFINES -------------
-#define MPU_ADDRESS 0x6A //I2C address of the LSM6DS3TR-C
+#define MPU_ADDRESS 0x6A //I2C address of the LSM6DSV or LSM6DS3TR-C
+
+
+// ------------- BATTERY DEFINES -------------
+#define BATTERY_ADDRESS 0x62 //I2C address of the CW2015 battery gauge
+
+
+// ------------- MICROPHONE DEFINES -------------
+//These are worked out on paper. Adjust them if a real board turns out to be too jumpy or too deaf.
+#define MIC_QUIET 0.03f            //volts. Anything softer is treated as silence
+#define MIC_CLAP_VOLTAGE 0.2f      //volts. A clap has to be at least this loud...
+#define MIC_CLAP_JUMP 5.0f         //...and this many times louder than the sound just before it
+#define MIC_CLAP_GAP 150           //milliseconds to ignore after a clap, so its echo doesn't count
+#define MIC_WHISTLE_LOWEST 800.0f  //Hz. Most people's talking is lower than this
+#define MIC_WHISTLE_HIGHEST 4000.0f //Hz
 
 
 // ------------- ANALOG DEFINES -------------
@@ -61,10 +75,12 @@ enum INDEX_PINS {
     INDEX_PIN_I2S_LRCLK,
     INDEX_PIN_I2S_DATA,
     INDEX_PIN_MPU_INT,
+    INDEX_PIN_MIC,
+    INDEX_PIN_SERVO,
     INDEX_PIN_COUNT
 };
 //Default wiring when every jumper cap is fitted. This is the only place the pin numbers live.
-//They are GPIO numbers: 6 means GP6 on the Pico. GP0, GP1, and GP16 are spare.
+//They are GPIO numbers: 6 means GP6 on the Pico.
 #define PIN_DEFAULT_LEFT_BUTTON     8
 #define PIN_DEFAULT_RIGHT_BUTTON    9
 #define PIN_DEFAULT_UP_BUTTON       6
@@ -78,9 +94,9 @@ enum INDEX_PINS {
 #define PIN_DEFAULT_TEMPERATURE     20
 #define PIN_DEFAULT_RGB_LED         22
 #define PIN_DEFAULT_POT1            26
-#define PIN_DEFAULT_POT2            27
-#define PIN_DEFAULT_POT3            28 //Shared with the light sensor. Jumper JP1 picks which one is connected.
-#define PIN_DEFAULT_PHOTO           28 //Shared with pot 3. Jumper JP1 picks which one is connected.
+#define PIN_DEFAULT_POT2            27 //Shared by pot 2 and the microphone. Jumper JP3 picks which one is connected.
+#define PIN_DEFAULT_POT3            28 //Shared by pot 3 and the light sensor. Jumper JP1 picks which one is connected.
+#define PIN_DEFAULT_PHOTO           28 //Same pin as pot 3, see above.
 #define PIN_DEFAULT_IR_RX           14
 #define PIN_DEFAULT_IR_TX           15
 #define PIN_DEFAULT_I2C_SDA         4
@@ -89,6 +105,10 @@ enum INDEX_PINS {
 #define PIN_DEFAULT_I2S_LRCLK       11
 #define PIN_DEFAULT_I2S_DATA        12
 #define PIN_DEFAULT_MPU_INT         21 //Gyro/accelerometer interrupt. Not used by this library yet.
+#define PIN_DEFAULT_MIC             27 //Same pin as pot 2, see above.
+#define PIN_DEFAULT_SERVO           16
+#define PIN_DEFAULT_SERIAL_TX       0 //The serial socket is just the Pico's normal Serial1, so use that. See the SerialMessages example.
+#define PIN_DEFAULT_SERIAL_RX       1
 
 enum DISPLAYS { 
     DISPLAY_NONE        = 0,
@@ -234,12 +254,13 @@ class PicoProtoShield {
 
     //The analog inputs read from 0 to BOARD_VOLTAGE.
     //Pot 3 and the light sensor share one pin, so jumper JP1 decides which one these really read.
+    //Pot 2 shares its pin with the microphone, so it only works when jumper JP3 is set to POT2.
     float pot1Read() {return analogRead(getPin(INDEX_PIN_POT1)) * ANALOG_TO_VOLTAGE;}
     float pot2Read() {return analogRead(getPin(INDEX_PIN_POT2)) * ANALOG_TO_VOLTAGE;}
     float pot3Read() {return analogRead(getPin(INDEX_PIN_POT3)) * ANALOG_TO_VOLTAGE;}
     float lightMeterRead() {return analogRead(getPin(INDEX_PIN_PHOTO)) * ANALOG_TO_VOLTAGE;}
     //Makes random() give different numbers after every reset. Mixes in the Pico's own random number
-    //hardware, so it still works when jumper JP1 is set to pot 3 instead of the light sensor.
+    //hardware, so it still works when jumper JP1 is not set to the light sensor.
     void useLightMeterToSeedRandom() {randomSeed(analogRead(getPin(INDEX_PIN_PHOTO)) ^ rp2040.hwrand32());}
 
     int rotaryRead();
@@ -295,6 +316,29 @@ class PicoProtoShield {
     float mpuGetAngleY(){ return m_mpuAngle[1]; }
     float mpuGetAngleZ(){ return m_mpuAngle[2]; }     //gyro only, so it slowly drifts
 
+    //The microphone. Set jumper JP3 to MIC first.
+    //micUpdate() listens for about 1/40 of a second. Call it often (every loop), then ask about what it heard.
+    //Sounds made while your sketch is busy with something else are missed.
+    void micUpdate();
+    float micGetLoudness() { return m_micLoudness; }  //volts, 0 is silent. About 1 is as loud as it goes
+    float micGetTone() { return m_micTone; }          //pitch in Hz (100-4000), or 0 if there isn't a clear tone
+    bool micHeardClap() { return m_micClap; }         //true for one update for each clap (or other sudden bang)
+    bool micHearsWhistle() { return m_micWhistleCount >= 2; } //true for as long as the whistle lasts
+    //True for as long as a tone close to this pitch lasts. A piano key is about 6 percent away from the next one.
+    bool micHearsTone(float hz, float percent = 3);
+
+    //Turns a servo to an angle from 0 to 180 and holds it there
+    void servoWrite(int degrees);
+    //Stops holding the servo, so it goes limp and quiet
+    void servoRelease();
+
+    //The battery gauge. All of these are 0/false if the gauge doesn't answer, which is normal without a battery.
+    //The first reading after a battery is connected can take up to half a second, because the gauge has to wake up.
+    //With USB plugged in and no battery, the charger can fool the gauge into showing numbers that mean nothing.
+    bool batteryFound();
+    float batteryVolts();   //about 4.2 is full and 3.3 is nearly empty
+    float batteryPercent(); //0 to 100
+
     //Calling interrupt lets the PicoProtoShield know that any function which may take a while (e.g. RGB sequences) should
     //check to see if they need to do an early abort. This allows for a faster UI response when using buttons for navigation
     void interrupt() {m_interrupt++;}
@@ -328,6 +372,12 @@ class PicoProtoShield {
 
     private:
     void shiftWriteAll();
+    bool mpuBegin();
+    bool batteryWake();
+    bool mpuWriteRegister(byte reg, byte value);
+    bool i2cWriteRegister(byte address, byte reg, byte value);
+    bool i2cReadRegisters(byte address, byte reg, byte values[], byte count);
+    bool mpuReadSensor(float acc[3], float gyro[3], float *temp);
 
     FEATURES                m_features;
     byte                    m_pinout[INDEX_PIN_COUNT];
@@ -335,8 +385,8 @@ class PicoProtoShield {
     Adafruit_SSD1306        *m_oled;
     OneWire                 *m_oneWire;
     DallasTemperature       *m_tempSensor;
-    Adafruit_LSM6DS3TRC     *m_mpu;
     Adafruit_NeoPixel       *m_rgb;
+    Servo                   *m_servo;
 
     byte                    m_shift7segLeft;
     byte                    m_shift7segRight;
@@ -346,6 +396,7 @@ class PicoProtoShield {
 
     float                   m_temperatureC;
 
+    bool                    m_mpuFound;
     float                   m_mpuTemp;
     float                   m_mpuAcc[3];
     float                   m_mpuGyro[3];
@@ -355,6 +406,14 @@ class PicoProtoShield {
     float                   m_mpuAngle[3];
     unsigned long           m_mpuLastUpdate; //in microseconds
     bool                    m_mpuHasAngle;
+
+    float                   m_micLoudness;
+    float                   m_micTone;
+    float                   m_micBackground; //how loud it has been lately, in volts
+    int                     m_micUpdateCount;
+    int                     m_micWhistleCount;
+    bool                    m_micClap;
+    unsigned long           m_micLastClap;
 };
 
 int incrementValueWithMaxRollover(int value, int max);

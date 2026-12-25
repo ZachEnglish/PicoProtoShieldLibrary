@@ -46,8 +46,8 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
   m_oled       = NULL;
   m_oneWire    = NULL;
   m_tempSensor = NULL;
-  m_mpu        = NULL;
   m_rgb        = NULL;
+  m_servo      = NULL;
 
   //Initialize the class's memory of what data the shift registers have
   m_shift7segLeft  = 0xFF;
@@ -56,6 +56,7 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
   m_interrupt      = 0;
   m_temperatureC   = 0;
 
+  m_mpuFound      = false;
   m_mpuTemp       = 0;
   m_mpuAccAngleX  = 0;
   m_mpuAccAngleY  = 0;
@@ -68,6 +69,14 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
     m_mpuAngle[i]      = 0;
   }
 
+  m_micLoudness     = 0;
+  m_micTone         = 0;
+  m_micBackground   = 0;
+  m_micUpdateCount  = 0;
+  m_micWhistleCount = 0;
+  m_micClap         = false;
+  m_micLastClap     = 0;
+
   initializePinIndexToDefault(m_pinout);
 }
 
@@ -75,8 +84,8 @@ PicoProtoShield::~PicoProtoShield() {
   delete(m_oled);
   delete(m_tempSensor);
   delete(m_oneWire);
-  delete(m_mpu);
   delete(m_rgb);
+  delete(m_servo);
 }
 
 void PicoProtoShield::begin(const byte pinout[]){
@@ -86,22 +95,13 @@ void PicoProtoShield::begin(const byte pinout[]){
     }
   }
 
-  //The OLED and the gyro/accelerometer share the I2C bus
+  //The OLED, the gyro/accelerometer, and the battery gauge share the I2C bus
   Wire.setSDA(getPin(INDEX_PIN_I2C_SDA));
   Wire.setSCL(getPin(INDEX_PIN_I2C_SCL));
+  Wire.begin();
 
   if( m_features & FEATURE_MPU ) {
-    m_mpu = new Adafruit_LSM6DS3TRC();
-    if(m_mpu->begin_I2C(MPU_ADDRESS, &Wire)) {
-      m_mpu->setAccelRange(LSM6DS_ACCEL_RANGE_2_G);
-      m_mpu->setGyroRange(LSM6DS_GYRO_RANGE_500_DPS);
-      m_mpu->setAccelDataRate(LSM6DS_RATE_416_HZ);
-      m_mpu->setGyroDataRate(LSM6DS_RATE_416_HZ);
-    } else {
-      //The sensor did not answer. Carry on without it, all of its readings will be 0.
-      delete(m_mpu);
-      m_mpu = NULL;
-    }
+    m_mpuFound = mpuBegin(); //if the sensor does not answer, carry on without it and all of its readings will be 0
   }
   if( m_features & FEATURE_RGB ) {
     //The RGB LEDs have a fourth, white light in them, so each one takes 4 bytes: green, red, blue, white
@@ -354,6 +354,99 @@ void PicoProtoShield::clearAllDisplays(DISPLAYS exceptions){
   }
 }
 
+//The board can have either of two motion sensors, the LSM6DSV or the older LSM6DS3TR-C. They measure the
+//same way and keep their readings in the same registers, but they are set up differently.
+#define MPU_ID_LSM6DSV     0x70
+#define MPU_ID_LSM6DS3TRC  0x6A
+
+#define MPU_REG_WHO_AM_I   0x0F //says which sensor it is
+#define MPU_REG_CTRL1      0x10 //accelerometer speed (and range on the LSM6DS3TR-C)
+#define MPU_REG_CTRL2      0x11 //gyro speed (and range on the LSM6DS3TR-C)
+#define MPU_REG_CTRL3      0x12 //reset and how readings are handed over
+#define MPU_REG_CTRL6      0x15 //gyro range on the LSM6DSV
+#define MPU_REG_CTRL8      0x17 //accelerometer range on the LSM6DSV
+#define MPU_REG_READINGS   0x20 //temperature, gyro X Y Z, then accelerometer X Y Z, each 2 bytes
+
+#define MPU_CTRL3_RESET    0b00000001
+#define MPU_CTRL3_NORMAL   0b01000100 //never mix two readings together, and move to the next register by itself
+
+//How much each count is worth. Set by the ranges picked in mpuBegin().
+#define MPU_G_PER_COUNT       0.000061f //for a range of 2 g
+#define MPU_DEGREES_PER_COUNT 0.0175f   //for a range of 500 degrees per second
+#define MPU_COUNTS_PER_C      256.0f    //0 means 25 degrees C
+
+bool PicoProtoShield::mpuWriteRegister(byte reg, byte value){
+  return i2cWriteRegister(MPU_ADDRESS, reg, value);
+}
+
+bool PicoProtoShield::i2cWriteRegister(byte address, byte reg, byte value){
+  Wire.beginTransmission(address);
+  Wire.write(reg);
+  Wire.write(value);
+  return Wire.endTransmission() == 0;
+}
+
+bool PicoProtoShield::i2cReadRegisters(byte address, byte reg, byte values[], byte count){
+  Wire.beginTransmission(address);
+  Wire.write(reg);
+  if(Wire.endTransmission(false) != 0)
+    return false;
+  if(Wire.requestFrom(address, (int)count) != count)
+    return false;
+  for(int i = 0; i < count; i++)
+    values[i] = Wire.read();
+  return true;
+}
+
+//Finds out which sensor is there and sets it up. Returns false if there isn't one.
+bool PicoProtoShield::mpuBegin(){
+  byte id, control;
+
+  if(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_WHO_AM_I, &id, 1))
+    return false;
+  if(id != MPU_ID_LSM6DSV && id != MPU_ID_LSM6DS3TRC)
+    return false;
+
+  //Start fresh. The sensor turns the reset bit back off when it is done.
+  mpuWriteRegister(MPU_REG_CTRL3, MPU_CTRL3_RESET);
+  int tries = 0;
+  do {
+    delay(1);
+    if(++tries > 50)
+      return false;
+  } while(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_CTRL3, &control, 1) || (control & MPU_CTRL3_RESET));
+
+  bool ok = mpuWriteRegister(MPU_REG_CTRL3, MPU_CTRL3_NORMAL);
+  if(id == MPU_ID_LSM6DSV) {
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL6, 0b00000010); //500 degrees per second
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL8, 0b00000000); //2 g
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL1, 0b00001000); //480 readings per second
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL2, 0b00001000); //480 readings per second
+  } else {
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL1, 0b01100000); //416 readings per second, 2 g
+    ok = ok && mpuWriteRegister(MPU_REG_CTRL2, 0b01100100); //416 readings per second, 500 degrees per second
+  }
+  return ok;
+}
+
+//Gets one reading and converts it to g, degrees per second, and degrees C
+bool PicoProtoShield::mpuReadSensor(float acc[3], float gyro[3], float *temp){
+  byte raw[14];
+  int16_t counts[7];
+
+  if(!i2cReadRegisters(MPU_ADDRESS, MPU_REG_READINGS, raw, sizeof(raw)))
+    return false;
+  for(int i = 0; i < 7; i++)
+    counts[i] = (int16_t)(raw[2*i] | (raw[2*i + 1] << 8)); //low byte comes first
+
+  *temp = 25.0f + counts[0] / MPU_COUNTS_PER_C;
+  for(int i = 0; i < 3; i++) {
+    gyro[i] = counts[1 + i] * MPU_DEGREES_PER_COUNT;
+    acc[i]  = counts[4 + i] * MPU_G_PER_COUNT;
+  }
+  return true;
+}
+
 #define MPU_OFFSET_SAMPLES 250
 #define MPU_GYRO_WEIGHT 0.98f //How much to trust the gyro over gravity when working out the angles
 #define MPU_MAX_GAP 0.5f      //Seconds. Turns made during a longer gap between readings were missed, so skip them
@@ -368,22 +461,24 @@ static float wrapAngle(float angle, float limit){
 }
 
 void PicoProtoShield::mpuCalculateOffsets(int wait){
-  if(m_mpu){
-    sensors_event_t acc, gyro, temp;
+  if(m_mpuFound){
+    float acc[3], gyro[3], temp;
     float sum[3] = {0, 0, 0};
+    int samples = 0;
 
     delay(wait);
     //The board is not moving, so whatever the gyro says now is its error. Average lots of readings of it.
     for(int i = 0; i < MPU_OFFSET_SAMPLES; i++) {
-      m_mpu->getEvent(&acc, &gyro, &temp);
-      sum[0] += gyro.gyro.x;
-      sum[1] += gyro.gyro.y;
-      sum[2] += gyro.gyro.z;
-      delay(3); //a new reading is ready about every 2.4ms
+      if(mpuReadSensor(acc, gyro, &temp)) {
+        for(int axis = 0; axis < 3; axis++)
+          sum[axis] += gyro[axis];
+        samples++;
+      }
+      delay(3); //a new reading is ready at least every 2.4ms
     }
-    for(int i = 0; i < 3; i++) {
-      m_mpuGyroOffset[i] = sum[i] / MPU_OFFSET_SAMPLES * RAD_TO_DEG;
-      m_mpuAngle[i] = 0;
+    for(int axis = 0; axis < 3; axis++) {
+      m_mpuGyroOffset[axis] = (samples > 0) ? sum[axis] / samples : 0;
+      m_mpuAngle[axis] = 0;
     }
     m_mpuHasAngle = false;
   }
@@ -391,21 +486,17 @@ void PicoProtoShield::mpuCalculateOffsets(int wait){
 
 //The angles are worked out the same way as the MPU6050_light library, which the NanoProtoShield used.
 void PicoProtoShield::mpuUpdate(){
-  if(m_mpu){
-    sensors_event_t acc, gyro, temp;
-    m_mpu->getEvent(&acc, &gyro, &temp);
+  if(m_mpuFound){
+    float gyro[3];
+    if(!mpuReadSensor(m_mpuAcc, gyro, &m_mpuTemp))
+      return; //missed one, keep the old values
 
     unsigned long now = micros();
     float seconds = (now - m_mpuLastUpdate) / 1000000.0f;
     m_mpuLastUpdate = now;
 
-    m_mpuTemp    = temp.temperature;
-    m_mpuAcc[0]  = acc.acceleration.x / SENSORS_GRAVITY_STANDARD;
-    m_mpuAcc[1]  = acc.acceleration.y / SENSORS_GRAVITY_STANDARD;
-    m_mpuAcc[2]  = acc.acceleration.z / SENSORS_GRAVITY_STANDARD;
-    m_mpuGyro[0] = gyro.gyro.x * RAD_TO_DEG - m_mpuGyroOffset[0];
-    m_mpuGyro[1] = gyro.gyro.y * RAD_TO_DEG - m_mpuGyroOffset[1];
-    m_mpuGyro[2] = gyro.gyro.z * RAD_TO_DEG - m_mpuGyroOffset[2];
+    for(int axis = 0; axis < 3; axis++)
+      m_mpuGyro[axis] = gyro[axis] - m_mpuGyroOffset[axis];
 
     //Gravity always points down, so it says how far the board is tilted
     float x = m_mpuAcc[0], y = m_mpuAcc[1], z = m_mpuAcc[2];
@@ -428,6 +519,205 @@ void PicoProtoShield::mpuUpdate(){
     m_mpuAngle[1] = wrapAngle(m_mpuAccAngleY + MPU_GYRO_WEIGHT * differenceY, 90);
     m_mpuAngle[2] += m_mpuGyro[2] * seconds;
   }
+}
+
+#define MIC_SAMPLES 512         //how many readings to take each time
+#define MIC_SAMPLE_MICROS 50    //time between readings, so 20000 readings per second
+#define MIC_SAMPLE_RATE (1000000.0f / MIC_SAMPLE_MICROS)
+#define MIC_BLOCK 32            //readings are checked for claps in small blocks, because claps are short
+#define MIC_LONGEST_WAVE 200    //readings in one wave of the lowest tone, 100 Hz
+#define MIC_CLEAR_TONE 0.8f     //how well the waves have to match each other to call it a tone (1 is perfect)
+
+//Finds the top of the curve that goes through three neighboring points. Returns how far it is from the middle one.
+static float findPeakOffset(float left, float middle, float right, float *height){
+  float bend = left - 2 * middle + right;
+  float offset = (bend < 0) ? 0.5f * (left - right) / bend : 0;
+  *height = middle - 0.25f * (left - right) * offset;
+  return offset;
+}
+
+//Finds the pitch of a sound in Hz, or 0 if it isn't a clear tone.
+//
+//A tone is the same wave over and over. So slide a copy of the sound along itself and see how well it matches.
+//Noise never matches, but a tone matches again every time it has moved by exactly one wave.
+static float findTone(const int16_t sound[]){
+  static float match[MIC_LONGEST_WAVE + 2]; //1 is a perfect match, 0 is nothing alike, -1 is exactly opposite
+
+  long energy = 0;
+  for(int i = 0; i < MIC_SAMPLES; i++)
+    energy += 2L * sound[i] * sound[i];
+  for(int shift = 0; shift < MIC_LONGEST_WAVE + 2; shift++) {
+    long sum = 0;
+    for(int i = 0; i + shift < MIC_SAMPLES; i++)
+      sum += (long)sound[i] * sound[i + shift];
+    match[shift] = (energy > 0) ? 2.0f * sum / energy : 0;
+    //the next shift has one less reading at each end to compare
+    long first = sound[shift], last = sound[MIC_SAMPLES - 1 - shift];
+    energy -= first * first + last * last;
+  }
+
+  //Every sound matches itself before it has moved much, so skip ahead to where it stops matching
+  int start = 1;
+  while(start <= MIC_LONGEST_WAVE && match[start] > 0)
+    start++;
+
+  float best = 0, height;
+  for(int i = start; i <= MIC_LONGEST_WAVE; i++) {
+    if(match[i] > match[i - 1] && match[i] >= match[i + 1]) {
+      findPeakOffset(match[i - 1], match[i], match[i + 1], &height);
+      best = max(best, height);
+    }
+  }
+  if(best < MIC_CLEAR_TONE)
+    return 0;
+
+  //It also matches after 2 waves, 3 waves, and so on. The first good match is one wave.
+  float wave = 0;
+  for(int i = start; i <= MIC_LONGEST_WAVE && wave == 0; i++) {
+    if(match[i] > match[i - 1] && match[i] >= match[i + 1]) {
+      float offset = findPeakOffset(match[i - 1], match[i], match[i + 1], &height);
+      if(height > 0.85f * best)
+        wave = i + offset;
+    }
+  }
+  if(wave == 0)
+    return 0;
+
+  //High tones only have a few readings per wave. Measuring across many waves gives a more exact answer.
+  for(int waves = 2; waves * wave < MIC_LONGEST_WAVE; waves++) {
+    int i = lroundf(waves * wave);
+    if(match[i - 1] > match[i])
+      i--;
+    else if(match[i + 1] > match[i])
+      i++;
+    if(i > MIC_LONGEST_WAVE || match[i] < match[i - 1] || match[i] < match[i + 1])
+      break;
+    wave = (i + findPeakOffset(match[i - 1], match[i], match[i + 1], &height)) / waves;
+  }
+  return MIC_SAMPLE_RATE / wave;
+}
+
+void PicoProtoShield::micUpdate(){
+  static int16_t sound[MIC_SAMPLES];
+
+  //Listen
+  long total = 0;
+  unsigned long nextTime = micros();
+  for(int i = 0; i < MIC_SAMPLES; i++) {
+    while((long)(micros() - nextTime) < 0)
+      ; //wait for exactly the right time
+    nextTime += MIC_SAMPLE_MICROS;
+    sound[i] = analogRead(getPin(INDEX_PIN_MIC));
+    total += sound[i];
+  }
+
+  //Silence reads about half way up. Take that away so sound swings above and below 0.
+  int middle = total / MIC_SAMPLES;
+  float energy = 0, blockEnergy = 0, loudestBlock = 0;
+  for(int i = 0; i < MIC_SAMPLES; i++) {
+    sound[i] -= middle;
+    blockEnergy += (long)sound[i] * sound[i];
+    if(i % MIC_BLOCK == MIC_BLOCK - 1) {
+      energy += blockEnergy;
+      loudestBlock = max(loudestBlock, blockEnergy);
+      blockEnergy = 0;
+    }
+  }
+  m_micLoudness = sqrtf(energy / MIC_SAMPLES) * ANALOG_TO_VOLTAGE;
+  loudestBlock  = sqrtf(loudestBlock / MIC_BLOCK) * ANALOG_TO_VOLTAGE;
+
+  m_micTone = (m_micLoudness >= MIC_QUIET) ? findTone(sound) : 0;
+
+  if(m_micTone >= MIC_WHISTLE_LOWEST && m_micTone <= MIC_WHISTLE_HIGHEST)
+    m_micWhistleCount++;
+  else
+    m_micWhistleCount = 0;
+
+  //A clap is a sudden, loud sound that isn't a tone. The first few updates are for learning how loud the room is.
+  m_micClap = m_micUpdateCount >= 4 &&
+              m_micTone == 0 &&
+              loudestBlock >= MIC_CLAP_VOLTAGE &&
+              loudestBlock >= m_micBackground * MIC_CLAP_JUMP &&
+              millis() - m_micLastClap > MIC_CLAP_GAP;
+  if(m_micClap)
+    m_micLastClap = millis();
+
+  //Slowly follow how loud the room is. The limit keeps one clap from hiding the next one.
+  if(m_micUpdateCount < 4) {
+    m_micUpdateCount++;
+    m_micBackground = max(m_micBackground, m_micLoudness);
+  } else {
+    m_micBackground += 0.1f * (min(m_micLoudness, 2 * m_micBackground + 0.01f) - m_micBackground);
+  }
+}
+
+bool PicoProtoShield::micHearsTone(float hz, float percent){
+  return m_micTone > 0 && fabsf(m_micTone - hz) <= hz * percent / 100;
+}
+
+void PicoProtoShield::servoWrite(int degrees){
+  degrees = constrain(degrees, 0, 180);
+  if(!m_servo)
+    m_servo = new Servo();
+  if(!m_servo->attached())
+    m_servo->attach(getPin(INDEX_PIN_SERVO), DEFAULT_MIN_PULSE_WIDTH, DEFAULT_MAX_PULSE_WIDTH, degrees); //go straight there
+  m_servo->write(degrees);
+}
+
+void PicoProtoShield::servoRelease(){
+  if(m_servo)
+    m_servo->detach();
+}
+
+#define BATTERY_REG_VOLTS      0x02 //2 bytes, high byte first
+#define BATTERY_REG_PERCENT    0x04 //whole percent, then 1/256ths of a percent
+#define BATTERY_REG_MODE       0x0A
+#define BATTERY_MODE_ASLEEP    0b11000000 //both of these bits are on while the gauge sleeps
+#define BATTERY_MODE_AWAKE     0b00000000
+#define BATTERY_VOLTS_PER_COUNT 0.000305f
+#define BATTERY_WAKE_TIME      500  //most milliseconds to wait for the first reading
+
+//The gauge is asleep when a battery is first connected. Wakes it up if it needs it.
+//Returns false if the gauge doesn't answer.
+bool PicoProtoShield::batteryWake(){
+  byte mode;
+  if(!i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_MODE, &mode, 1))
+    return false;
+  if((mode & BATTERY_MODE_ASLEEP) != BATTERY_MODE_ASLEEP)
+    return true; //already awake
+
+  if(!i2cWriteRegister(BATTERY_ADDRESS, BATTERY_REG_MODE, BATTERY_MODE_AWAKE))
+    return false;
+
+  //Wait for its first reading. Until then the voltage is 0 or the percent is more than 100.
+  unsigned long startTime = millis();
+  while(millis() - startTime < BATTERY_WAKE_TIME) {
+    byte raw[3];
+    delay(10);
+    if(i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 3) && (raw[0] | raw[1]) != 0 && raw[2] <= 100)
+      break;
+  }
+  return true;
+}
+
+bool PicoProtoShield::batteryFound(){
+  return batteryVolts() > 0;
+}
+
+float PicoProtoShield::batteryVolts(){
+  byte raw[2];
+  if(!batteryWake() || !i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_VOLTS, raw, 2))
+    return 0;
+  return (((raw[0] & 0b00111111) << 8) | raw[1]) * BATTERY_VOLTS_PER_COUNT; //only 14 of the 16 bits are used
+}
+
+float PicoProtoShield::batteryPercent(){
+  byte raw[2];
+  if(!batteryWake() || !i2cReadRegisters(BATTERY_ADDRESS, BATTERY_REG_PERCENT, raw, 2))
+    return 0;
+  if(raw[0] > 100)
+    return 0; //the gauge hasn't worked it out yet
+  return min(raw[0] + raw[1] / 256.0f, 100.0f);
 }
 
 static PinStatus buttonActionToInterruptType(BUTTON_ACTION ba, bool isRotary){
@@ -545,6 +835,8 @@ void initializePinIndexToDefault(byte *iPen) {
     iPen[INDEX_PIN_I2S_LRCLK]      = PIN_DEFAULT_I2S_LRCLK;
     iPen[INDEX_PIN_I2S_DATA]       = PIN_DEFAULT_I2S_DATA;
     iPen[INDEX_PIN_MPU_INT]        = PIN_DEFAULT_MPU_INT;
+    iPen[INDEX_PIN_MIC]            = PIN_DEFAULT_MIC;
+    iPen[INDEX_PIN_SERVO]          = PIN_DEFAULT_SERVO;
   }
 }
 
