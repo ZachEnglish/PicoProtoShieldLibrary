@@ -8,14 +8,15 @@
       them. Uses the OLED to give a brief description of the current test.
 
     TODOs (Things that are broken/not yet working/could be improved):
-      Add a test mode for IR Tx & Rx.
-      Add a test mode for the speaker.
+      None
 
     Special Notes:
       Don't worry about trying to understand all of this one! It is big.
       Some parts share a pin: pot 3 with the light sensor (jumper JP1), and pot 2
       with the microphone (jumper JP3). The screen says how to set the jumpers.
       The servo test only moves something if a servo is plugged in.
+      For the infrared test, hold white paper a hand's width in front of the
+      infrared LED and receiver, so the light bounces back.
 */
 
 #include "PicoProtoShield.h"
@@ -34,6 +35,7 @@ enum TESTS {
   TEST_LIGHT_SENSE,
   TEST_TEMPERATURE,
   TEST_IR,
+  TEST_SPEAKER,
   TEST_MPU,
   TEST_MIC,
   TEST_SERVO,
@@ -45,6 +47,10 @@ TESTS g_lastTest = TEST_COUNT_OF_TESTS;
 int g_counter; //incremented every loop cycle. Used by some tests to show change
 long g_timer = 0; //timer used for gyro calculations
 int g_claps = 0; //how many claps the microphone test has heard
+int g_irSent = 0;  //how many codes the infrared test has sent
+int g_irHeard = 0; //and how many of them came back
+int g_note = 0; //which note the speaker test is playing
+const int SCALE[] = {NOTE_C4, NOTE_D4, NOTE_E4, NOTE_F4, NOTE_G4, NOTE_A4, NOTE_B4, NOTE_C5, NOTE_REST};
 
 //declare these functions before they are used so the compiler is happy
 //they are defined at the end of the file (after the loop)
@@ -65,11 +71,13 @@ void loop() {
   float lightLevel = 0.0f;
   byte whichBit = 0;
   //Every test in the list below should have a "if(isFirstTime)" call at the beginning of the test to protect the setup
-  bool skipOled = (g_currentTest == TEST_SHIFT_LEDS_FAST || g_currentTest == TEST_7SEG_FAST || g_currentTest == TEST_ROTARY || g_currentTest == TEST_MPU || g_currentTest == TEST_MIC );
+  bool skipOled = (g_currentTest == TEST_SHIFT_LEDS_FAST || g_currentTest == TEST_7SEG_FAST || g_currentTest == TEST_ROTARY || g_currentTest == TEST_MPU || g_currentTest == TEST_MIC || g_currentTest == TEST_SPEAKER );
   bool isFirstTime = g_lastTest != g_currentTest;
 
   if (isFirstTime && g_lastTest == TEST_SERVO)
     g_pps.servoRelease();
+  if (isFirstTime && g_lastTest == TEST_SPEAKER)
+    g_pps.speakerStop();
 
   g_lastTest = g_currentTest;
 
@@ -156,7 +164,31 @@ void loop() {
       break;
 
     case TEST_IR:
-      setUpTest(F("IR Tx/Rx"));
+      setUpTest(F("Infrared"), NULL, false);
+      if (isFirstTime) {
+        g_irSent = 0;
+        g_irHeard = 0;
+      }
+      g_irSent++;
+      g_pps.irSend(0x55, g_irSent, true); //true lets the board hear its own code
+      if (g_pps.irReceived() && g_pps.irAddress() == 0x55 && g_pps.irCommand() == (g_irSent & 0xFF))
+        g_irHeard++;
+      g_pps.oledPrintln(F("Hold white paper in front of the LED and receiver."));
+      g_pps.oledPrint(F("Sent:  ")); g_pps.oledPrintln(g_irSent);
+      g_pps.oledPrint(F("Heard: ")); g_pps.oledPrintln(g_irHeard);
+      g_pps.oledDisplay();
+      delay(200);
+      break;
+
+    case TEST_SPEAKER:
+      if (isFirstTime) {
+        setUpTest(F("Speaker"), F("Playing a scale, over and over."));
+        g_note = 0;
+      }
+      if (!g_pps.speakerIsPlaying()) {
+        g_pps.speakerTone(SCALE[g_note], 250);
+        g_note = incrementValueWithMaxRollover(g_note, sizeof(SCALE) / sizeof(SCALE[0]));
+      }
       break;
 
     case TEST_MPU:

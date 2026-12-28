@@ -10,6 +10,7 @@
 #include <OneWire.h> //for talking to one wire devices like the temperature sensor.
 #include <Servo.h> //for moving a servo motor
 #include <DallasTemperature.h> //for talking to the temperature sensor
+#include "PicoProtoShieldNotes.h" //names for musical notes, like NOTE_C4
 
 
 // ------------- RGB LED DEFINES -------------
@@ -101,7 +102,7 @@ enum INDEX_PINS {
 #define PIN_DEFAULT_IR_TX           15
 #define PIN_DEFAULT_I2C_SDA         4
 #define PIN_DEFAULT_I2C_SCL         5
-#define PIN_DEFAULT_I2S_BCLK        10 //Speaker amplifier. Not used by this library yet.
+#define PIN_DEFAULT_I2S_BCLK        10 //Speaker amplifier. LRCLK always has to be the pin right after BCLK.
 #define PIN_DEFAULT_I2S_LRCLK       11
 #define PIN_DEFAULT_I2S_DATA        12
 #define PIN_DEFAULT_MPU_INT         21 //Gyro/accelerometer interrupt. Not used by this library yet.
@@ -367,8 +368,25 @@ class PicoProtoShield {
     bool buttonLeftPressed(){ return (m_features & FEATURE_BUTTON_LEFT)? digitalRead(getPin(INDEX_PIN_LEFT_BUTTON)) == HIGH : false; }
     bool buttonRotaryPressed(){ return (m_features & FEATURE_ROT_ENC_BUTTON)? digitalRead(getPin(INDEX_PIN_ROT_ENC_BUTTON)) == LOW : false; }//Hardware has this input inverted (active low)
 
-    //TODO
-    //Need objects, functions, and test mode for IR
+    //The speaker plays one note at a time, from 30 to 4000 Hz. Notes have names, like NOTE_C4.
+    //The sound carries on by itself while your sketch does other things.
+    //Make the first call from setup() or loop(), not from a button interrupt.
+    void speakerTone(float hz);                        //plays until you change it or stop it
+    void speakerTone(float hz, unsigned long ms);      //plays for a set time. NOTE_REST gives a timed silence
+    void speakerStop();
+    bool speakerIsPlaying();                           //true until the note (or timed silence) is finished
+    void speakerVolume(float percent);                 //0 to 100, starts at 50
+
+    //The infrared receiver. It understands most TV remotes.
+    //Call irReceived() often (every loop). It is true once for each button press, then the other two say what it was.
+    //The first call switches the receiver on.
+    bool irReceived();
+    uint16_t irAddress() { return m_irAddress; }       //which kind of device the code is for
+    uint16_t irCommand() { return m_irCommand; }       //which button it was
+    //Sends a code with the infrared LED, the same way many TV remotes do (it is called NEC).
+    //Takes about 1/12 of a second. The same code again within 1/10 of a second looks like one long press.
+    //The board ignores its own codes, unless hearMyself is true.
+    void irSend(uint16_t address, uint8_t command, bool hearMyself = false);
 
     private:
     void shiftWriteAll();
@@ -414,6 +432,9 @@ class PicoProtoShield {
     int                     m_micWhistleCount;
     bool                    m_micClap;
     unsigned long           m_micLastClap;
+
+    uint16_t                m_irAddress;
+    uint16_t                m_irCommand;
 };
 
 int incrementValueWithMaxRollover(int value, int max);
