@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Builds the PicoProtoShield simulator page",
+  "scripts": {
+    "build": "node build.mjs",
+    "page": "node build.mjs --page",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@yowasp/clang": "22.0.0-git20695-13",
+    "binaryen": "134.0.0"
+  }
+}
