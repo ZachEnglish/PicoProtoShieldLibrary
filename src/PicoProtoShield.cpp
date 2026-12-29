@@ -77,6 +77,9 @@ PicoProtoShield::PicoProtoShield(FEATURES features) {
   m_micClap         = false;
   m_micLastClap     = 0;
 
+  m_irAddress = 0;
+  m_irCommand = 0;
+
   initializePinIndexToDefault(m_pinout);
 }
 

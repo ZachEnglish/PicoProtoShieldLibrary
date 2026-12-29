@@ -2,7 +2,7 @@
 
 An Arduino library for the [PicoProtoShield](https://github.com/ZachEnglish/PicoProtoShield), a learning board for young students of computer science and electronics. It wraps every part on the board in one simple object, so students can start doing fun things right away.
 
-It is the Raspberry Pi Pico 2 version of the [NanoProtoShield library](https://github.com/ZachEnglish/NanoProtoShield), with the same function names the same examples, and new ones for the parts the old board did not have.
+It is the Raspberry Pi Pico 2 version of the [NanoProtoShield library](https://github.com/ZachEnglish/NanoProtoShield), with the same function names, the same examples, and new ones for the parts the old board did not have.
 
 > **Status:** The board has not been built yet. Every example compiles for the Pico 2, but nothing here has run on real hardware.
 
@@ -36,6 +36,7 @@ void loop() {
    - Adafruit NeoPixel
    - OneWire
    - DallasTemperature
+   - IRremote, version 5.0.0 or newer
    - LiquidCrystal I2C (only for the CountTwistsWith1602LCD example)
 4. **Install this library.** Download this repository as a ZIP, then use **Sketch > Include Library > Add .ZIP Library**.
 5. **Try it.** Open **File > Examples > PicoProtoShield > VerifyBoard**. The up button steps through a test of each part.
@@ -49,6 +50,9 @@ If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button w
 | AnalogToRGB | Three knobs mix the color of the RGB LEDs |
 | AnimateBitmap | Smiley faces fall down the OLED |
 | BatteryLevel | Show how full the battery is |
+| BeatMaker | Build a looping tune on the red LEDs |
+| BoardToBoard | Send numbers to another board with infrared |
+| ButtonPiano | Play notes with the buttons |
 | ClapLights | Clap to turn the lights on and off |
 | CountTwists | Count knob turns on the two digits |
 | CountTwistsMomentumOLED | Faster twists count for more |
@@ -56,8 +60,12 @@ If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button w
 | DrawBitmap | Draw pictures on the OLED |
 | DrawCircle | Size a circle with the knob, and use a custom pinout |
 | GyroAccRGB | Tilt the board to change colors |
+| LaserTag | A game for two or more boards |
 | LightSensingLights | A light meter on the red LEDs |
 | MemoryRGB | Color memory game with saved settings |
+| PlayMelody | Play a song on the speaker |
+| RemoteControlLights | Control the lights with a TV remote |
+| RemoteDecoder | See what a TV remote sends |
 | RotaryLight | Move a light with the knob |
 | SerialMessages | Two boards send button presses to each other |
 | ServoKnob | Turn a servo motor with a knob |
@@ -66,6 +74,7 @@ If a new Pico does not show up under **Tools > Port**, hold its BOOTSEL button w
 | SpeedGame | Reaction time game |
 | TemperatureToRGB | Warm the sensor to go from blue to red |
 | Thermostat | Control a heater relay |
+| TiltTheremin | Tilt the board to change the pitch |
 | VerifyBoard | Test the whole board |
 | WhistleColors | Whistle to pick a color |
 
@@ -114,6 +123,35 @@ Set jumper JP3 to **MIC**. Call `micUpdate()` in every loop, then ask what it he
 
 Each `micUpdate()` listens for about 1/40 of a second. Sounds made while the sketch is doing something slow, such as drawing on the OLED, are missed. The limits for what counts as a clap or whistle are the `MIC_` values in `PicoProtoShield.h`. They still need tuning on a real board.
 
+## Playing sounds
+
+| Function | What it does |
+| --- | --- |
+| `speakerTone(NOTE_C4)` | Plays a note until you change it or stop it |
+| `speakerTone(440, 500)` | Plays 440 Hz for 500 ms |
+| `speakerTone(NOTE_REST, 500)` | Stays silent for 500 ms |
+| `speakerStop()` | Stops the sound |
+| `speakerIsPlaying()` | True until the note or timed silence is finished |
+| `speakerVolume(50)` | Sets the volume from 0 to 100. It starts at 50 |
+
+Sounds play by themselves while the sketch does other things. The speaker plays one note at a time, from 30 to 4000 Hz. Notes from `NOTE_C3` to `NOTE_B7` have names. Arduino's own `tone()` does not work with this board's speaker, because the amplifier needs digital sound.
+
+The microphone can hear the speaker, so a sketch that listens for claps or whistles may react to its own sounds.
+
+## Sending and receiving infrared
+
+| Function | What it does |
+| --- | --- |
+| `irReceived()` | True once for each code that arrives. Call it in every loop |
+| `irAddress()` | Which kind of device the last code was for |
+| `irCommand()` | Which button it was |
+| `irSend(address, command)` | Sends a code, the same way many TV remotes do (NEC) |
+
+- Most TV remotes work. Holding a button counts as one code.
+- The address can be 0 to 65535, and the command 0 to 255. Use the address to tell your messages apart from everyone else's.
+- The board ignores its own codes. To hear them, use `irSend(address, command, true)`.
+- If two boards send at the same moment, neither code arrives.
+
 ## Moving a sketch from the NanoProtoShield
 
 1. Change `NanoProtoShield` to `PicoProtoShield`, both in the `#include` and where the object is made.
@@ -121,11 +159,6 @@ Each `micUpdate()` listens for about 1/40 of a second. Sounds made while the ske
 3. Change any pin numbers you typed yourself. **Never connect a 5 V signal to a Pico pin.**
 4. A custom pinout is now an array of `byte` instead of `INDEX_PINS`.
 5. `EEPROM` needs `EEPROM.begin(size)` in `setup()`, and `EEPROM.commit()` to really save. Do not call `commit()` from a button interrupt.
-
-## Not done yet
-
-- Sound: the speaker's pins are defined, but there are no functions for it.
-- Infrared: the pins are defined, but there are no functions for sending or receiving.
 
 ## License
 
