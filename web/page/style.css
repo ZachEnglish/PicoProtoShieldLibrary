@@ -43,6 +43,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; align-items: 
 .part:hover .ring, .part:focus-visible .ring { opacity: 1; stroke: #fff; }
 .button .cap { fill: #353a3d; }
 .button.down .cap { fill: #111; transform: translateY(.3px); }
+.button[data-part=push] .cap { fill: #42484e; }
+.button[data-part=push].down .cap { fill: #2f8fff; }
 .turn { cursor: grab; }
 
 #side { background: var(--panel); padding: 20px 24px 32px; display: grid; gap: 20px; min-height: calc(100vh - 68px); align-content: start; }
