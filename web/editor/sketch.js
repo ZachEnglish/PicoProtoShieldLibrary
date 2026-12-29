@@ -1,8 +1,9 @@
 // Turns an Arduino sketch into C++, like the Arduino IDE does: adds the Arduino.h line, and declares every
 // function at the top so that a sketch can use one before it is written.
-'use strict';
 
-function sketchToCpp(source, name) {
+// Gives back { cpp, lines }. lines[n] is the sketch's line number for line n of the C++, or 0 for an added line.
+// (#line would do the same, but it turns off the compiler's warning about a ; right after an if.)
+export function sketchToCpp(source) {
   // Blank out comments, text and preprocessor lines, keeping every character's place
   const blank = (s) => s.replace(/[^\n]/g, ' ');
   const plain = source
@@ -28,8 +29,10 @@ function sketchToCpp(source, name) {
     if (!/=/.test(m[5])) declared.push(text.replace(/\s+/g, ' ') + ';'); // a default value may only be given once
   }
   if (first < 0) first = source.length;
-  const line = source.slice(0, first).split('\n').length;
-  return `#include <Arduino.h>\n#line 1 "${name}"\n${source.slice(0, first)}\n${declared.join('\n')}\n#line ${line} "${name}"\n${source.slice(first)}\n`;
+  const before = source.slice(0, first).split('\n'), after = source.slice(first).split('\n');
+  return {
+    // The spaces keep a function that doesn't start its line in the same column
+    cpp: ['#include <Arduino.h>', ...before, ...declared, ' '.repeat(before.at(-1).length) + after[0], ...after.slice(1), ''].join('\n'),
+    lines: [0, 0, ...before.map((_, i) => i + 1), ...declared.map(() => 0), ...after.map((_, i) => before.length + i)],
+  };
 }
-
-if (typeof module !== 'undefined') module.exports = { sketchToCpp };

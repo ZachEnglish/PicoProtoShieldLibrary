@@ -24,6 +24,7 @@
 IMPORT(sim_yield) void sim_yield();                               // pauses the sketch
 IMPORT(sim_ir) void sim_ir(int address, int command);             // the infrared LED sent a code
 IMPORT(sim_serial) void sim_serial(int port, int c, int baud);    // a letter left a serial port
+IMPORT(sim_full) void sim_full();                                 // stops a sketch that ran out of stack
 IMPORT(sim_saved) void sim_saved(const uint8_t *data, int count); // EEPROM.commit()
 
 namespace {
@@ -417,8 +418,13 @@ uint8_t shiftIn(pin_size_t data, pin_size_t clock, BitOrder order) {
   return value;
 }
 
-// Called at every step of a sketch's own code (see build.mjs), so even "while(!pressed);" takes time.
-void __sanitizer_cov_trace_pc() { spend(20); }
+// Called at every step of a sketch's own code (see editor/recipe.js), so even "while(!pressed);" takes time.
+// A function that keeps calling itself fills the stack, which is caught here before it does any harm.
+extern "C" char __stack_low;
+void __sanitizer_cov_trace_pc() {
+  if ((char *)__builtin_frame_address(0) < &__stack_low + 4096) sim_full();
+  spend(20);
+}
 
 char *ultoa(unsigned long value, char *text, int base) {
   char backwards[33];
@@ -450,9 +456,7 @@ unsigned long pulseIn(uint8_t n, uint8_t state, unsigned long timeout) {
 }
 unsigned long pulseInLong(uint8_t n, uint8_t state, unsigned long timeout) { return pulseIn(n, state, timeout); }
 
-// The speaker needs digital sound, so these do nothing on this board. Use speakerTone().
-void tone(uint8_t, unsigned int, unsigned long) {}
-void noTone(uint8_t) {}
+// tone() and noTone() are left out: the speaker needs digital sound. mistakes.js says to use speakerTone().
 
 float analogReadTemp(float) { return input[CELSIUS] + 5; }
 

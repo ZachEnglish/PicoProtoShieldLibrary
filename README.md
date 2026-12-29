@@ -22,7 +22,7 @@ void loop() {
 
 ## Try it without a board
 
-The [simulator](https://zachenglish.github.io/PicoProtoShieldLibrary/) runs every example on a picture of the board, in your web browser. See [web/](web/README.md) for how it works.
+The [simulator](https://zachenglish.github.io/PicoProtoShieldLibrary/) runs every example on a picture of the board, in your web browser. You can change an example there too, and see what your version does. See [web/](web/README.md) for how it works.
 
 ## Install
 

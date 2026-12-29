@@ -79,11 +79,28 @@ input[type=range] { width: 100%; accent-color: #0a6fae; height: 28px; margin: 0;
 #send { display: flex; gap: 8px; }
 kbd { background: #e8e5da; border-radius: 4px; padding: 1px 7px; font: inherit; font-weight: 600; }
 
-#code { background: #14191b; color: #e6ebe9; padding: 28px 24px 36px; }
-#code p { color: #a9b5b3; margin: 6px 0 16px; }
-#source { margin: 0; overflow-x: auto; font: 15px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; counter-reset: n; tab-size: 4; }
-#source span.l::before { counter-increment: n; content: counter(n); display: inline-block; width: 3em; margin-right: 1.2em; text-align: right; color: #64716f; }
-#source .c { color: #8fa39f; } #source .s { color: #f0b67a; } #source .k { color: #7cc7ff; } #source .p { color: #d9a5f0; } #source .n { color: #f5d327; }
+#code { grid-column: 1 / -1; background: #14191b; color: #e6ebe9; padding: 28px 24px 36px; }
+#reading p { color: #a9b5b3; margin: 6px 0 16px; max-width: 80ch; }
+#editor { min-height: 0; }
+#tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+#tools button { color: var(--ink); }
+#tools button:not(.main) { background: #333c3f; color: #fff; }
+#tools #picker { flex: 1 1 200px; } #tools #picker span { font-size: 14px; }
+#tools select { color: var(--ink); }
+#status { padding: 8px 12px; border-radius: 8px; background: #263034; }
+#status.good { background: #1d4a33; } #status.bad { background: #6b2420; }
+#mistakes { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; gap: 8px; align-content: start; }
+#mistakes button { width: 100%; text-align: left; font-weight: 400; background: #fbfaf6; color: var(--ink); padding: 10px 14px; border-left: 6px solid var(--red); }
+#mistakes .hint { border-left-color: #f5b327; }
+.mistake b { display: block; } .mistake small { display: block; color: var(--soft); font-size: 13px; margin-top: 4px; }
+.mistake { display: block; }
+
+/* While editing, the code sits next to the board */
+.editing main { grid-template-columns: minmax(0, 1fr) minmax(400px, 44%); grid-template-areas: "code bench" "code side"; grid-template-rows: auto 1fr; }
+.editing #code { grid-area: code; position: sticky; top: 0; height: 100vh; padding: 16px 20px; display: grid; gap: 12px; grid-template-rows: auto auto minmax(0, 1fr) fit-content(38%); }
+.editing #editor { grid-row: 3; } .editing #editor .cm-editor { height: 100%; } .editing #mistakes { grid-row: 4; }
+.editing #bench { grid-area: bench; position: static; min-height: 0; } .editing #side { grid-area: side; min-height: 0; }
+.editing .board { width: min(100%, 560px); }
 footer { color: #dcebf2; padding: 20px 24px; font-size: 14px; }
 footer p { max-width: 80ch; }
 
@@ -96,6 +113,9 @@ footer p { max-width: 80ch; }
   #bench { position: static; min-height: 0; padding: 8px 8px 16px; }
   .board, .two .board { width: 100%; min-width: 0; }
   #side { min-height: 0; padding: 20px 16px 28px; }
+  .editing main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "code" "bench" "side"; }
+  .editing #code { position: static; height: auto; padding: 16px 12px; grid-template-rows: none; }
+  .editing #editor { height: 60vh; } .editing #mistakes { overflow: visible; }
   header { padding: 10px 16px; } h1 { font-size: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { #horn { transition: none; } }

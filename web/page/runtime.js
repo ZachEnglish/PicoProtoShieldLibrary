@@ -14,6 +14,7 @@ class Board {
     const board = new Board();
     const env = {
       sim_yield: () => board.pause(),
+      sim_full: () => { throw new Error('The sketch ran out of memory. Does a function keep calling itself?'); },
       sim_ir: on.ir ?? (() => {}),
       sim_serial: on.serial ?? (() => {}),
       sim_saved: (at, count) => on.saved?.(new Uint8Array(board.x.memory.buffer).slice(at, at + count)),

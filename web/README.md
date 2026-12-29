@@ -12,11 +12,15 @@ up here too.
 | --- | --- |
 | `core/board.cpp` | The pretend board: pins, time, and every part |
 | `core/*.h` | Stand-ins for the Pico's Arduino core and the libraries that talk to the chip itself |
-| `sketch.cjs` | Turns a sketch into C++, like the Arduino IDE does |
 | `build.mjs` | Compiles everything and puts the page in `dist` |
 | `test.mjs` | Plays through every example and checks what happens |
+| `test-mistakes.mjs` | Compiles sketches with typical beginner's mistakes and checks how they are explained |
+| `editor/recipe.js`, `sketch.js` | How a sketch is compiled. The build and the page both use these |
+| `editor/mistakes.js` | Turns the compiler's messages into plain words |
+| `editor/editor.js` | The code editor ([CodeMirror](https://codemirror.net)) |
+| `editor/worker.js`, `files.js` | The compiler, as it runs in the page |
 | `page/runtime.js` | Runs one sketch on one board |
-| `page/app.js`, `style.css`, `index.html` | The page |
+| `page/app.js`, `code.js`, `style.css`, `index.html` | The page. `code.js` is the editing part |
 | `page/board.webp` | `PicoProtoShield-top.png` from the [board's repository](https://github.com/ZachEnglish/PicoProtoShield), cut to size (Rev 1.6) |
 
 ## Building it yourself
@@ -30,8 +34,8 @@ npm run build
 npm test
 ```
 
-Then open `web/dist/index.html`. It works straight from the disk, without a web server. After changing only the page,
-`npm run page` is quicker than a whole build.
+Then open `web/dist/index.html`. The examples work straight from the disk, but compiling needs a web server, such as
+`npx http-server dist`. After changing only `page` or `editor`, `npm run page` is quicker than a whole build.
 
 A new example is picked up by itself. It also needs a test in `test.mjs`.
 
@@ -49,8 +53,15 @@ one setting, once: **Settings > Pages > Source: GitHub Actions**.
 - The microphone hears the Clap and Whistle buttons, not the room and not the board's own speaker.
 - Not simulated: SPI, `tone()`, more than one core, `LiquidCrystal_I2C` beyond text, and wires moved to other pins.
 
-## Editing sketches on the page, later
+## Editing sketches
 
-The page only shows the code for now. The compiler used by `build.mjs` is Clang compiled for the web, so it can run
-in a browser too, with the same steps: `sketchToCpp`, compile, link with `board.a`, and Asyncify. The compiler is a
-download of about 25 MB, which should wait until someone presses Edit.
+**Edit the code** starts from any example. **Compile** builds the changed sketch inside the browser, with the same
+compiler, library and steps as `build.mjs`, and puts it on the board.
+
+- The compiler is Clang, compiled for the web. It is about 28 MB, is downloaded when someone first presses
+  **Edit the code**, and is then kept in the browser. After an update only the changed files are downloaded.
+- Changed sketches are kept in the browser too, one for each example. **Download** saves one as an `.ino` file.
+- `mistakes.js` has a list of patterns, each with an explanation. A message that isn't in the list is shown in the
+  compiler's own words. To add one, add its pattern there and a sketch that causes it to `test-mistakes.mjs`.
+- Some hints show up although the sketch compiles, such as `if (x = 3)`. They are orange and don't stop anything.
+- The Arduino IDE uses a different compiler (GCC), so its messages are worded differently.
