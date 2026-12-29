@@ -20,6 +20,10 @@ void loop() {
 }
 ```
 
+## Try it without a board
+
+The [simulator](https://zachenglish.github.io/PicoProtoShieldLibrary/) runs every example on a picture of the board, in your web browser. See [web/](web/README.md) for how it works.
+
 ## Install
 
 1. **Add the Pico to the Arduino IDE.** In **File > Preferences**, add this to **Additional boards manager URLs**:

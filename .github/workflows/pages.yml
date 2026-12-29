@@ -1,0 +1,48 @@
+# Builds the simulator and tries every example in it. On main it is also published to GitHub Pages,
+# which needs Settings > Pages > Source set to "GitHub Actions" once.
+name: Simulator
+
+on:
+  push:
+    branches: [main]
+    paths: [web/**, src/**, examples/**, README.md, library.properties, .github/workflows/pages.yml]
+  pull_request:
+    paths: [web/**, src/**, examples/**, README.md, library.properties, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the compiler
+        run: npm ci
+        working-directory: web
+      - name: Build
+        run: npm run build
+        working-directory: web
+      - name: Try every example
+        run: npm test
+        working-directory: web
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
