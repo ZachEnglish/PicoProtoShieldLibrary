@@ -88,6 +88,9 @@ const code = {
   edit(yes) {
     this.editing = yes;
     document.body.classList.toggle('editing', yes);
+    const main = document.querySelector('main');
+    if (yes) main.append($('code')); // next to the board
+    else main.after($('code')); // under it
     $('reading').hidden = yes, $('tools').hidden = !yes, $('status').hidden = !yes, $('edit').hidden = yes;
     if (yes) $('tools').prepend($('picker'));
     else $('side').prepend($('picker'));
@@ -97,7 +100,10 @@ const code = {
       $('code').scrollIntoView();
       editor.focus();
       compiler.start((done, total) => this.progress(done, total)).then(() => this.progress(1, 1), (e) => { if (!this.busy) this.say(e.message, 'bad'); });
-    } else open(this.name); // back to the example as it is
+    } else {
+      open(this.name); // back to the example as it is
+      scrollTo(0, 0);
+    }
   },
   changed(text) {
     store.set('draft:' + this.name, text === this.example ? null : text);

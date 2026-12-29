@@ -79,7 +79,7 @@ input[type=range] { width: 100%; accent-color: #0a6fae; height: 28px; margin: 0;
 #send { display: flex; gap: 8px; }
 kbd { background: #e8e5da; border-radius: 4px; padding: 1px 7px; font: inherit; font-weight: 600; }
 
-#code { grid-column: 1 / -1; background: #14191b; color: #e6ebe9; padding: 28px 24px 36px; }
+#code { background: #14191b; color: #e6ebe9; padding: 28px 24px 36px; }
 #reading p { color: #a9b5b3; margin: 6px 0 16px; max-width: 80ch; }
 #editor { min-height: 0; }
 #tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }

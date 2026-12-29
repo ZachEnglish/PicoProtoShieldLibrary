@@ -58,8 +58,11 @@ export function createEditor(parent, { change, compile }) {
     replace(text) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
     lock(yes) { isLocked = yes; view.dispatch({ effects: lock.reconfigure(locked(yes)) }); },
     focus() { view.focus(); },
-    // Scrolls to this place
-    look(at) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'start', yMargin: 60, xMargin: 80 }) }); },
+    // Scrolls to this place inside the editor. Never moves the page itself.
+    look(at) {
+      const { top } = view.lineBlockAt(Math.min(at, view.state.doc.length));
+      requestAnimationFrame(() => view.scrollDOM.scrollTo(0, Math.max(0, top - 60)));
+    },
     show(mistakes, draw) {
       const end = view.state.doc.length;
       view.dispatch(setDiagnostics(view.state, mistakes.map((m) => ({
