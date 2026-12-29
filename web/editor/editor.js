@@ -20,7 +20,7 @@ const colors = HighlightStyle.define([
 const look = EditorView.theme({
   '&': { color: '#e6ebe9', backgroundColor: '#14191b', fontSize: '15px' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'ui-monospace, "Cascadia Code", Consolas, monospace', lineHeight: '1.55' },
+  '.cm-scroller': { colorScheme: 'dark', fontFamily: 'ui-monospace, "Cascadia Code", Consolas, monospace', lineHeight: '1.55' },
   '.cm-content': { caretColor: '#f5d327' },
   '.cm-cursor': { borderLeftColor: '#f5d327', borderLeftWidth: '2px' },
   '.cm-gutters': { backgroundColor: '#14191b', color: '#75827f', border: 'none' },
