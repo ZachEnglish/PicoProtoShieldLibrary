@@ -424,6 +424,7 @@ function printLetter(c) {
 function trouble(message) {
   $('trouble').hidden = !message;
   $('trouble').textContent = message ? `${message} Press Restart to try again.` : '';
+  if (message && code.editing) code.say(message, 'bad');
 }
 
 // ------------------------------------------------------------ Sketches
@@ -441,20 +442,6 @@ function describe({ source, summary }) {
     about: `<h2>What it does</h2>${say(what.length ? what : [summary + '.'])}`,
     more: (purpose.length ? `<h2>What it is for</h2>${say(purpose)}` : '') + (notes.length ? `<h2>Good to know</h2>${say(notes)}` : ''),
   };
-}
-
-const WORDS = /\b(void|int|long|float|double|bool|byte|char|unsigned|const|static|volatile|struct|enum|if|else|for|while|do|switch|case|break|return|default|true|false|uint8_t|uint16_t|uint32_t|int8_t|int16_t)\b/;
-function highlight(source) {
-  const token = new RegExp(`(//[^\\n]*|/\\*[\\s\\S]*?\\*/)|("(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*')|(^[ \\t]*#\\w+)|${WORDS.source}|(\\bg_pps\\b)`, 'gm');
-  let html = '', at = 0;
-  for (const m of source.matchAll(token)) {
-    const kind = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'p' : m[5] ? 'n' : 'k';
-    html += escape(source.slice(at, m.index));
-    html += m[0].split('\n').map((l) => `<span class="${kind}">${escape(l)}</span>`).join('\n'); // each line on its own, for the numbers
-    at = m.index + m[0].length;
-  }
-  html += escape(source.slice(at));
-  return html.trimEnd().split('\n').map((l) => `<span class="l">${l}</span>`).join('\n');
 }
 
 const unpack = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -478,26 +465,29 @@ function setBoards(count) {
   });
 }
 
+let running; // the compiled sketch that is on the boards
 function restart() {
   trouble('');
   printed.length = 0;
   $('printed').textContent = '';
-  const wasm = unpack(SKETCHES[current].wasm);
-  boards.forEach((b) => b.start({ wasm }));
+  boards.forEach((b) => b.start({ wasm: running }));
+}
+
+function findUses(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  uses = Object.fromEntries(Object.entries(USES).map(([k, r]) => [k, r.test(code)]));
 }
 
 function open(name) {
   current = name;
-  const { source } = SKETCHES[name];
-  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
-  uses = Object.fromEntries(Object.entries(USES).map(([k, r]) => [k, r.test(code)]));
+  const { source, wasm } = SKETCHES[name];
+  findUses(source);
   clearInterval(pinching);
   Object.assign(inputs, START, { jp1Light: uses.light && !uses.pot3 ? 1 : 0, jp3Mic: uses.mic && !uses.pot2 ? 1 : 0 });
   $('sketch').value = name;
   const { about, more } = describe(SKETCHES[name]);
   $('about').innerHTML = about;
   $('more').innerHTML = more, $('more').hidden = !more;
-  $('source').innerHTML = highlight(source);
   $('monitor').hidden = !uses.serial;
   showControls();
   setBoards(uses.two ? 2 : 1);
@@ -505,6 +495,22 @@ function open(name) {
   store.set('sketch', name);
   if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
   document.title = `${name} - PicoProtoShield simulator`;
+  running = unpack(wasm);
+  restart();
+  code.open(name, source);
+}
+
+// Puts someone's own version of the current sketch on the boards. The knobs and everything else stay as they are.
+function runOwn(source, wasm) {
+  const before = uses;
+  findUses(source);
+  if (uses.light && !before.light && !uses.pot3) inputs.jp1Light = 1;
+  if (uses.mic && !before.mic && !uses.pot2) inputs.jp3Mic = 1;
+  $('monitor').hidden = !uses.serial;
+  showControls();
+  setBoards(uses.two && !before.two ? 2 : boards.length);
+  boards.forEach((b) => b.place());
+  running = wasm;
   restart();
 }
 
@@ -512,6 +518,15 @@ $('sketch').innerHTML = Object.keys(SKETCHES).map((n) => `<option>${n}</option>`
 $('version').textContent = LIBRARY_VERSION;
 $('sketch').onchange = (e) => { open(e.target.value); e.target.blur(); };
 $('restart').onclick = restart;
+$('edit').onclick = () => code.edit(true);
+$('done').onclick = () => code.edit(false);
+$('compile').onclick = () => code.compile();
+$('over').onclick = () => code.startOver();
+$('download').onclick = () => {
+  const url = URL.createObjectURL(new Blob([editor.text], { type: 'text/plain' }));
+  Object.assign(document.createElement('a'), { href: url, download: `${code.name}.ino` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 $('two').onclick = () => { setBoards(boards.length > 1 ? 1 : 2); restart(); };
 $('sound').onclick = () => speaker.toggle();
 $('send').onsubmit = (e) => {
@@ -523,7 +538,7 @@ speaker.show();
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => speaker.unlock(), true);
 
 const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', s: 'push', S: 'push' };
-const typing = (e) => e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea, pre');
+const typing = (e) => e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea, pre, .cm-editor');
 addEventListener('keydown', (e) => {
   if (typing(e)) return;
   const turn = { a: -1, A: -1, d: 1, D: 1 }[e.key];
@@ -538,5 +553,6 @@ addEventListener('keyup', (e) => { if (KEYS[e.key]) boards[0].press(KEYS[e.key],
 addEventListener('blur', () => boards.forEach((b) => Object.values(KEYS).forEach((k) => b.press(k, false))));
 addEventListener('hashchange', () => { const name = location.hash.slice(1); if (name !== current && Object.hasOwn(SKETCHES, name)) open(name); });
 
+code.start();
 const first = [location.hash.slice(1), store.get('sketch'), 'VerifyBoard'].find((n) => typeof n === 'string' && Object.hasOwn(SKETCHES, n));
 open(first);

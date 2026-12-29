@@ -51,7 +51,7 @@ inline void delay(int ms) { delay((unsigned long)max(ms, 0)); }
 // Serial is the USB cable to the computer. Serial1 is the board's serial socket.
 class SimSerial : public arduino::HardwareSerial {
  public:
-  explicit SimSerial(int port) : port_(port) {}
+  explicit SimSerial(int port) : port_(port), on_(!port) {} // the Pico's core starts Serial by itself
   void begin(unsigned long baud = 115200) override;
   void begin(unsigned long baud, uint16_t) override { begin(baud); }
   void end() override { on_ = false; }
@@ -72,7 +72,7 @@ class SimSerial : public arduino::HardwareSerial {
 
  private:
   int port_;
-  bool on_ = false;
+  bool on_;
   uint32_t baud_ = 115200;
   uint8_t waiting_[256];
   uint8_t head_ = 0, tail_ = 0;
