@@ -21,7 +21,7 @@ up here too.
 | `editor/worker.js`, `files.js` | The compiler, as it runs in the page |
 | `page/runtime.js` | Runs one sketch on one board |
 | `page/app.js`, `code.js`, `style.css`, `index.html` | The page. `code.js` is the editing part |
-| `page/board.webp` | `PicoProtoShield-top.png` from the [board's repository](https://github.com/ZachEnglish/PicoProtoShield), cut to size (Rev 1.6) |
+| `page/board.webp` | `PicoProtoShield-top.png` from the [board's repository](https://github.com/ZachEnglish/PicoProtoShield), cut to size (Rev 1.7) |
 
 ## Building it yourself
 
